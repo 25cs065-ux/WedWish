@@ -1,0 +1,393 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated couple member profile stored under users/{uid} with strict owner-only access for PII protection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User full display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "User email address (PII, restricted to owner)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional profile photo URL."
+        },
+        "weddingIds": {
+          "type": "array",
+          "description": "Bounded list of wedding IDs (max 10) associated with this user."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["couple", "partner"],
+          "description": "Role of the authenticated user within WedWish."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user record was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "weddingIds", "role", "createdAt", "updatedAt"]
+    },
+    "Wedding": {
+      "title": "Wedding",
+      "description": "Master wedding space created by a couple, accessible only to its authenticated members.",
+      "type": "object",
+      "properties": {
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Unique shareable Wedding ID matching the document ID."
+        },
+        "partner1Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "First partner's name."
+        },
+        "partner2Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Second partner's name."
+        },
+        "weddingDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Wedding date in YYYY-MM-DD format."
+        },
+        "invitationCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 48,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Human-friendly unique wedding invitation code."
+        },
+        "upiId": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^(|[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z]{2,32})$",
+          "description": "Optional Indian UPI ID for future gifting phases."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the partner who created the wedding."
+        },
+        "memberIds": {
+          "type": "array",
+          "description": "Bounded list of up to 2 partner Firebase Auth UIDs with access to this wedding."
+        },
+        "partner1DisplayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Account display name of the creator partner."
+        },
+        "partner2DisplayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Account display name of the invited partner once connected."
+        },
+        "acceptedInvitationToken": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Token ID of the accepted partner invitation used for atomic verification."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"],
+          "description": "Lifecycle status of the wedding space."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of wedding creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last wedding update."
+        }
+      },
+      "required": [
+        "weddingId",
+        "partner1Name",
+        "partner2Name",
+        "weddingDate",
+        "invitationCode",
+        "upiId",
+        "createdBy",
+        "memberIds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WeddingDirectoryEntry": {
+      "title": "WeddingDirectoryEntry",
+      "description": "Non-sensitive public wedding lookup card keyed by weddingId or invitationCode so guests can view couple names and date before joining.",
+      "type": "object",
+      "properties": {
+        "lookupKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Lookup document ID (either weddingId or invitationCode)."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Canonical Wedding ID."
+        },
+        "invitationCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 48,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Canonical invitation code."
+        },
+        "partner1Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "First partner name shown to guests."
+        },
+        "partner2Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Second partner name shown to guests."
+        },
+        "weddingDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Wedding date in YYYY-MM-DD format."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Creator UID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"],
+          "description": "Active status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        }
+      },
+      "required": [
+        "lookupKey",
+        "weddingId",
+        "invitationCode",
+        "partner1Name",
+        "partner2Name",
+        "weddingDate",
+        "createdBy",
+        "status",
+        "createdAt"
+      ]
+    },
+    "Guest": {
+      "title": "Guest",
+      "description": "Guest registration stored under weddings/{weddingId}/guests/{anonymousUid} to guarantee one entry per anonymous guest per wedding.",
+      "type": "object",
+      "properties": {
+        "guestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Guest document ID matching anonymousUid."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Parent wedding ID."
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Guest display name entered when joining."
+        },
+        "anonymousUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the guest."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the guest joined."
+        }
+      },
+      "required": ["guestId", "weddingId", "guestName", "anonymousUid", "joinedAt"]
+    },
+    "PartnerInvitation": {
+      "title": "PartnerInvitation",
+      "description": "Single-use, expiring partner onboarding invitation keyed by its unguessable server-generated token.",
+      "type": "object",
+      "properties": {
+        "invitationId": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique invitation identifier."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Target wedding ID."
+        },
+        "partner1Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "First partner name for invite preview."
+        },
+        "partner2Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Second partner name for invite preview."
+        },
+        "weddingDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Wedding date for invite preview."
+        },
+        "invitedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the partner who created the invite."
+        },
+        "invitedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the inviting partner."
+        },
+        "token": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Cryptographically secure token matching document ID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "revoked"],
+          "description": "Invitation status with terminal state locking on accepted/revoked."
+        },
+        "acceptedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Firebase Auth UID of the partner who accepted the invitation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of invitation creation."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp (7 days from creation)."
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when accepted."
+        }
+      },
+      "required": [
+        "invitationId",
+        "weddingId",
+        "partner1Name",
+        "partner2Name",
+        "weddingDate",
+        "invitedBy",
+        "invitedByName",
+        "token",
+        "status",
+        "createdAt",
+        "expiresAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profiles with PII strictly isolated to the document owner."
+    },
+    "/weddings/{weddingId}": {
+      "schema": { "$ref": "#/entities/Wedding" },
+      "description": "Master wedding records restricted to authenticated wedding members."
+    },
+    "/weddings/{weddingId}/guests/{guestId}": {
+      "schema": { "$ref": "#/entities/Guest" },
+      "description": "Guests who joined a specific wedding via anonymous authentication."
+    },
+    "/weddingDirectory/{lookupKey}": {
+      "schema": { "$ref": "#/entities/WeddingDirectoryEntry" },
+      "description": "Public non-sensitive lookup index by weddingId and invitationCode for guest joining."
+    },
+    "/partnerInvitations/{token}": {
+      "schema": { "$ref": "#/entities/PartnerInvitation" },
+      "description": "Single-use expiring partner invitations keyed by unguessable cryptographic tokens."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "WedWish",
+  "description": "Your Wedding, Their Wishes, One Beautiful Place — A modern Indian wedding gifting and digital wedding space platform for couples and guests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

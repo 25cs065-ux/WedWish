@@ -1,0 +1,425 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWeddingId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[A-Za-z0-9_\\-]+$');
+    }
+
+    function isValidToken(token) {
+      return token is string && token.size() >= 16 && token.size() <= 128 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isWeddingMember(weddingId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/weddings/$(weddingId))
+        && request.auth.uid in get(/databases/$(database)/documents/weddings/$(weddingId)).data.memberIds;
+    }
+
+    // =========================================================================
+    // Validation Blueprints (synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'weddingIds', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'weddingIds', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && data.weddingIds is list && data.weddingIds.size() <= 10
+        && (data.weddingIds.size() == 0 || (data.weddingIds[0] is string && isValidWeddingId(data.weddingIds[0])))
+        && data.role in ['couple', 'partner']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWedding(data) {
+      return data.keys().hasAll([
+          'weddingId',
+          'partner1Name',
+          'partner2Name',
+          'weddingDate',
+          'invitationCode',
+          'upiId',
+          'createdBy',
+          'memberIds',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'weddingId',
+          'partner1Name',
+          'partner2Name',
+          'weddingDate',
+          'invitationCode',
+          'upiId',
+          'createdBy',
+          'memberIds',
+          'partner1DisplayName',
+          'partner2DisplayName',
+          'acceptedInvitationToken',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidWeddingId(data.weddingId)
+        && data.partner1Name is string && data.partner1Name.size() >= 1 && data.partner1Name.size() <= 80
+        && data.partner2Name is string && data.partner2Name.size() >= 1 && data.partner2Name.size() <= 80
+        && data.weddingDate is string && data.weddingDate.size() == 10 && data.weddingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.invitationCode is string && data.invitationCode.size() >= 4 && data.invitationCode.size() <= 48 && data.invitationCode.matches('^[A-Z0-9\\-]+$')
+        && data.upiId is string && data.upiId.size() <= 100 && data.upiId.matches('^(|[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z]{2,32})$')
+        && isValidId(data.createdBy)
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 2
+        && data.memberIds[0] is string && isValidId(data.memberIds[0])
+        && (data.memberIds.size() < 2 || (data.memberIds[1] is string && isValidId(data.memberIds[1]) && data.memberIds[1] != data.memberIds[0]))
+        && (!('partner1DisplayName' in data) || (data.partner1DisplayName is string && data.partner1DisplayName.size() <= 120))
+        && (!('partner2DisplayName' in data) || (data.partner2DisplayName is string && data.partner2DisplayName.size() <= 120))
+        && (!('acceptedInvitationToken' in data) || (data.acceptedInvitationToken is string && data.acceptedInvitationToken.size() <= 128 && data.acceptedInvitationToken.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWeddingDirectoryEntry(data, lookupKey) {
+      return data.keys().hasAll([
+          'lookupKey',
+          'weddingId',
+          'invitationCode',
+          'partner1Name',
+          'partner2Name',
+          'weddingDate',
+          'createdBy',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'lookupKey',
+          'weddingId',
+          'invitationCode',
+          'partner1Name',
+          'partner2Name',
+          'weddingDate',
+          'createdBy',
+          'status',
+          'createdAt'
+        ])
+        && isValidWeddingId(data.lookupKey)
+        && data.lookupKey == lookupKey
+        && isValidWeddingId(data.weddingId)
+        && data.invitationCode is string && data.invitationCode.size() >= 4 && data.invitationCode.size() <= 48 && data.invitationCode.matches('^[A-Z0-9\\-]+$')
+        && data.partner1Name is string && data.partner1Name.size() >= 1 && data.partner1Name.size() <= 80
+        && data.partner2Name is string && data.partner2Name.size() >= 1 && data.partner2Name.size() <= 80
+        && data.weddingDate is string && data.weddingDate.size() == 10 && data.weddingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.createdBy)
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGuest(data, weddingId, guestId) {
+      return data.keys().hasAll(['guestId', 'weddingId', 'guestName', 'anonymousUid', 'joinedAt'])
+        && data.keys().hasOnly(['guestId', 'weddingId', 'guestName', 'anonymousUid', 'joinedAt'])
+        && isValidId(data.guestId)
+        && data.guestId == guestId
+        && data.guestId == request.auth.uid
+        && isValidWeddingId(data.weddingId)
+        && data.weddingId == weddingId
+        && data.guestName is string && data.guestName.size() >= 2 && data.guestName.size() <= 80
+        && isValidId(data.anonymousUid)
+        && data.anonymousUid == request.auth.uid
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidPartnerInvitation(data, token) {
+      return data.keys().hasAll([
+          'invitationId',
+          'weddingId',
+          'partner1Name',
+          'partner2Name',
+          'weddingDate',
+          'invitedBy',
+          'invitedByName',
+          'token',
+          'status',
+          'createdAt',
+          'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'invitationId',
+          'weddingId',
+          'partner1Name',
+          'partner2Name',
+          'weddingDate',
+          'invitedBy',
+          'invitedByName',
+          'token',
+          'status',
+          'acceptedBy',
+          'createdAt',
+          'expiresAt',
+          'acceptedAt'
+        ])
+        && isValidToken(data.invitationId)
+        && isValidToken(data.token)
+        && data.token == token
+        && isValidWeddingId(data.weddingId)
+        && data.partner1Name is string && data.partner1Name.size() >= 1 && data.partner1Name.size() <= 80
+        && data.partner2Name is string && data.partner2Name.size() >= 1 && data.partner2Name.size() <= 80
+        && data.weddingDate is string && data.weddingDate.size() == 10 && data.weddingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.invitedBy)
+        && data.invitedByName is string && data.invitedByName.size() >= 1 && data.invitedByName.size() <= 120
+        && data.status in ['pending', 'accepted', 'revoked']
+        && (!('acceptedBy' in data) || (data.acceptedBy is string && data.acceptedBy.size() <= 128 && data.acceptedBy.matches('^[a-zA-Z0-9_\\-]*$')))
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp
+        && (!('acceptedAt' in data) || data.acceptedAt is timestamp);
+    }
+
+    // =========================================================================
+    // Collection: /users/{uid} (PII Isolated - Strict Owner Only)
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+
+      allow create: if isOwner(uid)
+        && isValidId(uid)
+        && isValidUser(incoming())
+        && incoming().weddingIds.size() == 0
+        && incoming().role == 'couple'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Sync Google display profile
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          ||
+          // Action: Attach wedding ID after creating wedding
+          incoming().diff(existing()).affectedKeys().hasOnly(['weddingIds', 'updatedAt'])
+          ||
+          // Action: Attach wedding ID and partner role when accepting partner invitation
+          incoming().diff(existing()).affectedKeys().hasOnly(['weddingIds', 'role', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: /weddings/{weddingId} (Couple Members Only)
+    // =========================================================================
+    match /weddings/{weddingId} {
+      allow get: if isVerifiedUser()
+        && isValidWeddingId(weddingId)
+        && request.auth.uid in existing().memberIds;
+
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isVerifiedUser()
+        && isValidWeddingId(weddingId)
+        && isValidWedding(incoming())
+        && incoming().weddingId == weddingId
+        && incoming().createdBy == request.auth.uid
+        && incoming().memberIds.size() == 1
+        && incoming().memberIds[0] == request.auth.uid
+        && incoming().status == 'active'
+        && !('acceptedInvitationToken' in incoming())
+        && !('partner2DisplayName' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidWeddingId(weddingId)
+        && isValidWedding(incoming())
+        && existing().status == 'active'
+        && incoming().weddingId == existing().weddingId
+        && incoming().invitationCode == existing().invitationCode
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Couple member updates optional UPI ID
+          (
+            request.auth.uid in existing().memberIds
+            && incoming().memberIds == existing().memberIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['upiId', 'updatedAt'])
+          )
+          ||
+          // Action: Partner 2 joins via verified, pending, unexpired single-use invitation (Atomic Batch)
+          (
+            existing().memberIds.size() == 1
+            && !(request.auth.uid in existing().memberIds)
+            && incoming().memberIds.size() == 2
+            && incoming().memberIds[0] == existing().memberIds[0]
+            && incoming().memberIds[1] == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberIds',
+              'acceptedInvitationToken',
+              'partner2DisplayName',
+              'updatedAt'
+            ])
+            && 'acceptedInvitationToken' in incoming()
+            && isValidToken(incoming().acceptedInvitationToken)
+            && exists(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken))
+            && get(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken)).data.weddingId == weddingId
+            && get(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken)).data.status == 'pending'
+            && get(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken)).data.expiresAt > request.time
+            && get(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken)).data.invitedBy == existing().createdBy
+            && getAfter(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/partnerInvitations/$(incoming().acceptedInvitationToken)).data.acceptedBy == request.auth.uid
+          )
+        );
+
+      allow delete: if false;
+
+      // =======================================================================
+      // Subcollection: /weddings/{weddingId}/guests/{guestId}
+      // =======================================================================
+      match /guests/{guestId} {
+        allow get: if isSignedIn()
+          && isValidWeddingId(weddingId)
+          && isValidId(guestId)
+          && (
+            guestId == request.auth.uid
+            || isWeddingMember(weddingId)
+          );
+
+        allow list: if isVerifiedUser()
+          && isValidWeddingId(weddingId)
+          && isWeddingMember(weddingId);
+
+        allow create: if isSignedIn()
+          && isValidWeddingId(weddingId)
+          && isValidId(guestId)
+          && isValidGuest(incoming(), weddingId, guestId)
+          && incoming().joinedAt == request.time
+          && exists(/databases/$(database)/documents/weddingDirectory/$(weddingId))
+          && get(/databases/$(database)/documents/weddingDirectory/$(weddingId)).data.status == 'active';
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // Collection: /weddingDirectory/{lookupKey} (Non-PII Public Guest Lookup)
+    // =========================================================================
+    match /weddingDirectory/{lookupKey} {
+      allow get: if isValidWeddingId(lookupKey);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidWeddingId(lookupKey)
+        && isValidWeddingDirectoryEntry(incoming(), lookupKey)
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/weddings/$(incoming().weddingId))
+        && getAfter(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.createdBy == request.auth.uid;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: /partnerInvitations/{token} (Single-Use Expiring Tokens)
+    // =========================================================================
+    match /partnerInvitations/{token} {
+      // Only callers holding the unguessable 192-bit token can inspect it; requires Google Sign-In.
+      allow get: if isVerifiedUser() && isValidToken(token);
+
+      // Only the creator can list their own wedding's invitations.
+      allow list: if isVerifiedUser() && resource.data.invitedBy == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidToken(token)
+        && isValidPartnerInvitation(incoming(), token)
+        && incoming().invitedBy == request.auth.uid
+        && incoming().status == 'pending'
+        && !('acceptedBy' in incoming())
+        && !('acceptedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time
+        && exists(/databases/$(database)/documents/weddings/$(incoming().weddingId))
+        && get(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.createdBy == request.auth.uid
+        && get(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.memberIds.size() == 1;
+
+      allow update: if isVerifiedUser()
+        && isValidToken(token)
+        && isValidPartnerInvitation(incoming(), token)
+        // Terminal State Locking: only pending invitations can transition
+        && existing().status == 'pending'
+        && incoming().invitationId == existing().invitationId
+        && incoming().token == existing().token
+        && incoming().weddingId == existing().weddingId
+        && incoming().partner1Name == existing().partner1Name
+        && incoming().partner2Name == existing().partner2Name
+        && incoming().weddingDate == existing().weddingDate
+        && incoming().invitedBy == existing().invitedBy
+        && incoming().invitedByName == existing().invitedByName
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && (
+          // Action: Creator revokes pending invitation
+          (
+            existing().invitedBy == request.auth.uid
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+          ||
+          // Action: Partner 2 accepts pending, unexpired invitation (Atomic Batch)
+          (
+            existing().invitedBy != request.auth.uid
+            && existing().expiresAt > request.time
+            && incoming().status == 'accepted'
+            && incoming().acceptedBy == request.auth.uid
+            && incoming().acceptedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedBy', 'acceptedAt'])
+            && getAfter(/databases/$(database)/documents/weddings/$(existing().weddingId)).data.memberIds.hasAny([request.auth.uid])
+          )
+        );
+
+      allow delete: if false;
+    }
+  }
+}
