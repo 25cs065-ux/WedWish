@@ -20,11 +20,42 @@ export const VALIDATION_RULES = {
   TOKEN_MAX: 128,
   MAX_WEDDING_MEMBERS: 2,
   MAX_USER_WEDDINGS: 10,
+  // Phase 2 validation limits
+  GIFT_TITLE_MIN: 1,
+  GIFT_TITLE_MAX: 120,
+  GIFT_DESCRIPTION_MAX: 600,
+  GIFT_URL_MAX: 1000,
+  GIFT_PRICE_MAX: 100_000_000,
 } as const;
+
+export const GIFT_CATEGORIES = [
+  'Home & Kitchen',
+  'Electronics',
+  'Furniture',
+  'Travel & Experiences',
+  'Decor',
+  'Appliances',
+  'Personal Care',
+  'Other',
+] as const;
+
+export type GiftCategory = (typeof GIFT_CATEGORIES)[number];
+
+export const GIFT_PRIORITIES = ['High', 'Medium', 'Low'] as const;
+export type GiftPriority = (typeof GIFT_PRIORITIES)[number] | '';
+
+export type GiftStatus = 'AVAILABLE' | 'RESERVED' | 'COMPLETED' | 'UNAVAILABLE';
+export type GiftVisibility = 'PUBLIC' | 'HIDDEN';
+export type ReservationStatus = 'ACTIVE' | 'CANCELLED' | 'COMPLETED';
+export type SuggestionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type UserRole = 'couple' | 'partner';
 export type WeddingStatus = 'active' | 'archived';
 export type InvitationStatus = 'pending' | 'accepted' | 'revoked';
+
+export interface WeddingSettings {
+  hideReservedGifts: boolean;
+}
 
 export interface UserProfile {
   uid: string;
@@ -45,10 +76,12 @@ export interface Wedding {
   invitationCode: string;
   upiId: string;
   createdBy: string;
+  partnerUid: string;
   memberIds: string[];
   partner1DisplayName?: string;
   partner2DisplayName?: string;
   acceptedInvitationToken?: string;
+  settings?: WeddingSettings;
   status: WeddingStatus;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -97,6 +130,127 @@ export interface CreateWeddingInput {
   upiId?: string;
 }
 
+// ============================================================================
+// Phase 2: Wishlist, Reservations & Guest Suggestions
+// ============================================================================
+
+export interface WishlistGift {
+  giftId: string;
+  weddingId: string;
+  title: string;
+  description: string;
+  category: GiftCategory;
+  estimatedPrice: number | null;
+  imageUrl: string;
+  productUrl: string;
+  priority: GiftPriority;
+  visibility: GiftVisibility;
+  status: GiftStatus;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+/**
+ * Guest-safe gift view returned by /api/weddings/:weddingId/public-gifts.
+ * Never includes guest identities, UIDs, or reservation metadata.
+ */
+export interface PublicGift {
+  giftId: string;
+  weddingId: string;
+  title: string;
+  description: string;
+  category: GiftCategory;
+  estimatedPrice: number | null;
+  imageUrl: string;
+  productUrl: string;
+  priority: GiftPriority;
+  status: GiftStatus;
+}
+
+export interface ReservationRecord {
+  reservationId: string;
+  weddingId: string;
+  giftId: string;
+  guestId: string;
+  status: ReservationStatus;
+  reservedAt?: string | null;
+  cancelledAt?: string | null;
+}
+
+export interface CoupleReservationView extends ReservationRecord {
+  guestName: string;
+  giftTitle: string;
+  giftCategory: GiftCategory | string;
+  giftEstimatedPrice: number | null;
+  giftStatus: GiftStatus | string;
+}
+
+export interface GuestReservationView {
+  reservationId: string;
+  weddingId: string;
+  giftId: string;
+  status: ReservationStatus;
+  reservedAt: string | null;
+  cancelledAt: string | null;
+  giftTitle: string;
+  giftCategory: GiftCategory | string;
+  giftEstimatedPrice: number | null;
+  giftImageUrl: string;
+  giftProductUrl: string;
+  giftStatus: GiftStatus | string;
+}
+
+export interface GiftSuggestion {
+  suggestionId: string;
+  weddingId: string;
+  giftName: string;
+  category: GiftCategory;
+  estimatedPrice: number | null;
+  description: string;
+  productUrl: string;
+  suggestedBy: string;
+  status: SuggestionStatus;
+  convertedGiftId?: string | null;
+  createdAt?: string | null;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+}
+
+export interface CoupleSuggestionView extends GiftSuggestion {
+  suggestedByName: string;
+}
+
+export interface CreateGiftInput {
+  title: string;
+  description?: string;
+  category: GiftCategory;
+  estimatedPrice?: number | null;
+  imageUrl?: string;
+  productUrl?: string;
+  priority?: GiftPriority;
+  visibility?: GiftVisibility;
+}
+
+export interface UpdateGiftInput {
+  title?: string;
+  description?: string;
+  category?: GiftCategory;
+  estimatedPrice?: number | null;
+  imageUrl?: string;
+  productUrl?: string;
+  priority?: GiftPriority;
+  visibility?: GiftVisibility;
+  status?: GiftStatus;
+}
+
+export interface CreateSuggestionInput {
+  giftName: string;
+  category: GiftCategory;
+  estimatedPrice?: number | null;
+  description?: string;
+  productUrl?: string;
+}
+
 export function formatWeddingDate(isoDate: string): string {
   if (!VALIDATION_RULES.DATE_PATTERN.test(isoDate)) {
     return isoDate;
@@ -108,6 +262,42 @@ export function formatWeddingDate(isoDate: string): string {
     month: 'long',
     year: 'numeric',
   }).format(date);
+}
+
+export function formatIsoDateTime(iso: string | null | undefined): string {
+  if (!iso) return 'Just now';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return 'Just now';
+  return new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(parsed);
+}
+
+export function formatInrPrice(amount: number | null | undefined): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+    return '';
+  }
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(amount);
+}
+
+export function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > VALIDATION_RULES.GIFT_URL_MAX) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeLookupCode(raw: string): string {

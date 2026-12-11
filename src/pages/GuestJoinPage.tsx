@@ -1,7 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertCircle, Calendar, CheckCircle2, QrCode } from 'lucide-react';
+import {
+  AlertCircle,
+  BookmarkCheck,
+  Calendar,
+  CheckCircle2,
+  Gift,
+  Home,
+  Lightbulb,
+  QrCode,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { GuestReservationsSection } from '../components/guest/GuestReservationsSection';
+import { GuestSuggestSection } from '../components/guest/GuestSuggestSection';
+import { GuestWishlistSection } from '../components/guest/GuestWishlistSection';
+import { fetchGuestReservations, fetchPublicWeddingGifts } from '../lib/api';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
   getExistingGuestRegistration,
@@ -12,8 +25,12 @@ import {
   formatWeddingDate,
   normalizeLookupCode,
   type GuestRecord,
+  type GuestReservationView,
+  type PublicGift,
   type WeddingDirectoryEntry,
 } from '../types/wedwish';
+
+type GuestSection = 'home' | 'wishlist' | 'reservations' | 'suggest';
 
 export function GuestJoinPage() {
   const { code } = useParams<{ code?: string }>();
@@ -30,6 +47,14 @@ export function GuestJoinPage() {
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joinedGuest, setJoinedGuest] = useState<GuestRecord | null>(null);
   const [alreadyJoined, setAlreadyJoined] = useState(false);
+
+  // Phase 2 Guest Navigation & State
+  const [activeSection, setActiveSection] = useState<GuestSection>('wishlist');
+  const [publicGifts, setPublicGifts] = useState<PublicGift[]>([]);
+  const [hideReservedGifts, setHideReservedGifts] = useState<boolean>(true);
+  const [myReservations, setMyReservations] = useState<GuestReservationView[]>([]);
+  const [guestDataLoading, setGuestDataLoading] = useState(false);
+  const [guestDataError, setGuestDataError] = useState<string | null>(null);
 
   // Fetch public wedding summary when a Wedding ID or invitation code is present in URL.
   useEffect(() => {
@@ -94,6 +119,36 @@ export function GuestJoinPage() {
     };
   }, [authReady, user, weddingSummary]);
 
+  const activeWeddingId = weddingSummary?.weddingId;
+
+  const refreshGuestWishlistAndReservations = useCallback(async () => {
+    if (!activeWeddingId || !joinedGuest) return;
+    setGuestDataLoading(true);
+    setGuestDataError(null);
+    try {
+      const [wishlistResult, reservationList] = await Promise.all([
+        fetchPublicWeddingGifts(activeWeddingId),
+        fetchGuestReservations(activeWeddingId),
+      ]);
+      setPublicGifts(Array.isArray(wishlistResult.gifts) ? wishlistResult.gifts : []);
+      setHideReservedGifts(
+        typeof wishlistResult.hideReservedGifts === 'boolean'
+          ? wishlistResult.hideReservedGifts
+          : true,
+      );
+      setMyReservations(Array.isArray(reservationList) ? reservationList : []);
+    } catch (err) {
+      setGuestDataError(err instanceof Error ? err.message : 'Unable to load wishlist right now.');
+    } finally {
+      setGuestDataLoading(false);
+    }
+  }, [activeWeddingId, joinedGuest]);
+
+  useEffect(() => {
+    if (!joinedGuest || !activeWeddingId) return;
+    void refreshGuestWishlistAndReservations();
+  }, [joinedGuest, activeWeddingId, refreshGuestWishlistAndReservations]);
+
   const handleCodeLookupSubmit = (event: FormEvent) => {
     event.preventDefault();
     const cleaned = normalizeLookupCode(codeInput);
@@ -121,6 +176,7 @@ export function GuestJoinPage() {
       const result = await joinWeddingAsGuest(weddingSummary.weddingId, trimmedName);
       setJoinedGuest(result.guest);
       setAlreadyJoined(result.alreadyJoined);
+      setActiveSection('home');
     } catch (err) {
       setJoinError(getFriendlyErrorMessage(err, 'Could not complete your wedding check-in.'));
     } finally {
@@ -197,7 +253,201 @@ export function GuestJoinPage() {
     );
   }
 
-  // Mode 2: Couple Welcome Card + Simple Guest Name Entry / Confirmation
+  const coupleLabel = `${weddingSummary!.partner1Name} & ${weddingSummary!.partner2Name}`;
+
+  // Mode 2: Joined Guest Wedding Hub (Home, Wishlist, My Reservations, Suggest a Gift)
+  if (joinedGuest) {
+    const safePublicGifts = Array.isArray(publicGifts) ? publicGifts : [];
+    const safeReservations = Array.isArray(myReservations) ? myReservations : [];
+    const activeReservationCount = safeReservations.filter((r) => r.status === 'ACTIVE').length;
+
+    const navItems: Array<{
+      id: GuestSection;
+      label: string;
+      icon: typeof Home;
+      count?: number;
+    }> = [
+      { id: 'home', label: 'Wedding Home', icon: Home },
+      { id: 'wishlist', label: 'Gift Wishlist', icon: Gift, count: safePublicGifts.length },
+      {
+        id: 'reservations',
+        label: 'My Reservations',
+        icon: BookmarkCheck,
+        count: activeReservationCount,
+      },
+      { id: 'suggest', label: 'Suggest a Gift', icon: Lightbulb },
+    ];
+
+    return (
+      <div className="min-h-[calc(100vh-140px)] bg-[#FAF7F2] py-8 sm:py-12 px-5 sm:px-8">
+        <div className="max-w-5xl mx-auto">
+          {/* Couple Header Banner */}
+          <div className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-9 text-center">
+            <p className="text-xs tracking-[0.18em] text-[#9A784C] uppercase mb-2.5">
+              Celebrating the Wedding of
+            </p>
+            <h1 className="font-display text-4xl sm:text-5xl font-semibold text-[#221E1C] leading-[1.08] text-balance">
+              {weddingSummary!.partner1Name}
+              <span className="mx-2 italic font-normal text-[#B08389]">&amp;</span>
+              {weddingSummary!.partner2Name}
+            </h1>
+            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-sm text-[#5E544E]">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-[#9A784C]" />
+                {formatWeddingDate(weddingSummary!.weddingDate)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Guest:{' '}
+                <span className="font-medium text-[#221E1C]">{joinedGuest.guestName}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Guest Navigation Tabs */}
+          <nav
+            aria-label="Wedding guest navigation"
+            className="mt-6 flex items-center gap-2 overflow-x-auto pb-1 border-b border-[#E6DDD3]"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`min-h-[44px] px-4 py-2.5 rounded-t-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'border-[#221E1C] text-[#221E1C] bg-[#FFFDFA]'
+                      : 'border-transparent text-[#6E635C] hover:text-[#221E1C] hover:bg-[#FFFDFA]/60'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                  {typeof item.count === 'number' && item.count > 0 && (
+                    <span className="text-xs px-1.5 py-0.5 rounded bg-[#EFE7DD] text-[#221E1C] tabular-nums">
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {guestDataError && (
+            <div
+              role="alert"
+              className="mt-6 p-4 rounded-xl bg-[#FDF2F2] border border-[#EBCACA] text-sm text-[#8F2D2D] flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{guestDataError}</span>
+            </div>
+          )}
+
+          {/* Active Guest Section */}
+          <div className="mt-7">
+            {activeSection === 'home' && (
+              <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-10 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-[#EEF6F0] text-[#2F6B48] flex items-center justify-center mx-auto mb-4">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#221E1C]">
+                  {alreadyJoined
+                    ? `Welcome back, ${joinedGuest.guestName}`
+                    : `Welcome, ${joinedGuest.guestName}`}
+                </h2>
+                <p className="mt-3 text-sm sm:text-base text-[#5E544E] max-w-xl mx-auto leading-relaxed">
+                  {alreadyJoined
+                    ? `You're checked in to ${coupleLabel}'s wedding celebration on WedWish.`
+                    : `You've officially joined ${coupleLabel}'s wedding celebration on WedWish.`}
+                </p>
+
+                <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto text-left">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('wishlist')}
+                    className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer"
+                  >
+                    <Gift className="w-5 h-5 text-[#9A784C] mb-3" />
+                    <p className="text-sm font-semibold text-[#221E1C]">Browse Gift Wishlist</p>
+                    <p className="mt-1 text-xs text-[#6E635C]">
+                      Reserve an available gift for the couple
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('reservations')}
+                    className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer"
+                  >
+                    <BookmarkCheck className="w-5 h-5 text-[#9A784C] mb-3" />
+                    <p className="text-sm font-semibold text-[#221E1C]">My Reservations</p>
+                    <p className="mt-1 text-xs text-[#6E635C]">
+                      {activeReservationCount === 0
+                        ? 'View or manage gifts you reserve'
+                        : `${activeReservationCount} active gift reservation${activeReservationCount === 1 ? '' : 's'}`}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('suggest')}
+                    className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer"
+                  >
+                    <Lightbulb className="w-5 h-5 text-[#9A784C] mb-3" />
+                    <p className="text-sm font-semibold text-[#221E1C]">Suggest a Gift</p>
+                    <p className="mt-1 text-xs text-[#6E635C]">
+                      Share a new gift idea with the couple
+                    </p>
+                  </button>
+                </div>
+
+                <div className="mt-8 pt-6 border-t border-[#ECE3D8]">
+                  <Link
+                    to="/"
+                    className="text-xs font-medium text-[#9A784C] hover:text-[#221E1C] transition-colors"
+                  >
+                    Learn more about WedWish
+                  </Link>
+                </div>
+              </section>
+            )}
+
+            {activeSection === 'wishlist' && (
+              <GuestWishlistSection
+                weddingId={weddingSummary!.weddingId}
+                gifts={publicGifts}
+                hideReservedGifts={hideReservedGifts}
+                loading={guestDataLoading}
+                onRefresh={refreshGuestWishlistAndReservations}
+                onGoToReservations={() => setActiveSection('reservations')}
+              />
+            )}
+
+            {activeSection === 'reservations' && (
+              <GuestReservationsSection
+                weddingId={weddingSummary!.weddingId}
+                reservations={myReservations}
+                loading={guestDataLoading}
+                onRefresh={refreshGuestWishlistAndReservations}
+                onBrowseWishlist={() => setActiveSection('wishlist')}
+              />
+            )}
+
+            {activeSection === 'suggest' && (
+              <GuestSuggestSection
+                weddingId={weddingSummary!.weddingId}
+                coupleLabel={coupleLabel}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Mode 3: Couple Welcome Card + Simple 1-Field Guest Name Check-In Form
   return (
     <div className="min-h-[calc(100vh-140px)] bg-[#FAF7F2] flex items-center justify-center px-5 py-10 sm:py-16">
       <div className="max-w-md w-full bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-10">
@@ -220,102 +470,72 @@ export function GuestJoinPage() {
           </p>
         </div>
 
-        {/* Joined Confirmation State */}
-        {joinedGuest ? (
-          <div className="pt-7 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-[#EEF6F0] text-[#2F6B48] flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-            <h2 className="font-display text-3xl font-semibold text-[#221E1C]">
-              {alreadyJoined ? `Welcome back, ${joinedGuest.guestName}` : `Welcome, ${joinedGuest.guestName}`}
-            </h2>
-            <p className="mt-2.5 text-sm text-[#5E544E] leading-relaxed">
-              {alreadyJoined
-                ? `You're already checked in to ${weddingSummary!.partner1Name} & ${weddingSummary!.partner2Name}'s wedding space on WedWish.`
-                : `You've officially joined ${weddingSummary!.partner1Name} & ${weddingSummary!.partner2Name}'s wedding celebration on WedWish.`}
-            </p>
-            <p className="mt-4 text-xs text-[#8C7E75] leading-relaxed">
-              Your name has been added to the couple&apos;s guest list. Keep this page bookmarked
-              for wedding updates and upcoming gifting wishes.
-            </p>
-
-            <div className="mt-7 pt-5 border-t border-[#ECE3D8]">
-              <Link
-                to="/"
-                className="text-sm font-medium text-[#9A784C] hover:text-[#221E1C] transition-colors"
+        {/* Simple 1-Field Guest Form */}
+        <form onSubmit={handleGuestJoinSubmit} className="pt-7 space-y-5">
+          {isCoupleUser && (
+            <div className="p-3.5 rounded-xl bg-[#F5EFE7] border border-[#E6DDD3] text-xs text-[#5E544E] leading-relaxed">
+              You&apos;re currently signed in with a couple Google account. To test joining as a
+              fresh anonymous guest on this device,{' '}
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="font-medium text-[#221E1C] underline cursor-pointer"
               >
-                Learn more about WedWish
-              </Link>
+                sign out first
+              </button>
+              .
             </div>
-          </div>
-        ) : (
-          /* Simple 1-Field Guest Form */
-          <form onSubmit={handleGuestJoinSubmit} className="pt-7 space-y-5">
-            {isCoupleUser && (
-              <div className="p-3.5 rounded-xl bg-[#F5EFE7] border border-[#E6DDD3] text-xs text-[#5E544E] leading-relaxed">
-                You&apos;re currently signed in with a couple Google account. To test joining as a
-                fresh anonymous guest on this device,{' '}
-                <button
-                  type="button"
-                  onClick={() => void signOut()}
-                  className="font-medium text-[#221E1C] underline cursor-pointer"
-                >
-                  sign out first
-                </button>
-                .
-              </div>
-            )}
+          )}
 
-            {joinError && (
-              <div
-                role="alert"
-                className="p-4 rounded-xl bg-[#FDF2F2] border border-[#EBCACA] text-sm text-[#8F2D2D] flex items-start gap-2.5"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{joinError}</span>
-              </div>
-            )}
-
-            <div>
-              <label
-                htmlFor="guestNameInput"
-                className="block text-sm font-medium text-[#2F2926] mb-1.5"
-              >
-                Your Name
-              </label>
-              <input
-                id="guestNameInput"
-                type="text"
-                required
-                autoComplete="name"
-                minLength={2}
-                maxLength={80}
-                value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Enter your full name"
-                className="w-full min-h-[48px] px-4 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-base text-[#221E1C] placeholder:text-[#9C8E83] focus:outline-none focus:border-[#9A784C]"
-              />
-              <p className="mt-1.5 text-xs text-[#7A6E66]">
-                No email, password, or Google login needed.
-              </p>
-            </div>
-
-            <button
-              type="submit"
-              disabled={joining}
-              className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium hover:bg-[#3A3330] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+          {joinError && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-[#FDF2F2] border border-[#EBCACA] text-sm text-[#8F2D2D] flex items-start gap-2.5"
             >
-              {joining ? (
-                <>
-                  <span className="w-4 h-4 border-2 border-[#FAF7F2] border-t-transparent rounded-full animate-spin" />
-                  <span>Joining celebration…</span>
-                </>
-              ) : (
-                <span>Join Wedding Celebration</span>
-              )}
-            </button>
-          </form>
-        )}
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{joinError}</span>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="guestNameInput"
+              className="block text-sm font-medium text-[#2F2926] mb-1.5"
+            >
+              Your Name
+            </label>
+            <input
+              id="guestNameInput"
+              type="text"
+              required
+              autoComplete="name"
+              minLength={2}
+              maxLength={80}
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              placeholder="Enter your full name"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-base text-[#221E1C] placeholder:text-[#9C8E83] focus:outline-none focus:border-[#9A784C]"
+            />
+            <p className="mt-1.5 text-xs text-[#7A6E66]">
+              No email, password, or Google login needed.
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            disabled={joining}
+            className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium hover:bg-[#3A3330] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+          >
+            {joining ? (
+              <>
+                <span className="w-4 h-4 border-2 border-[#FAF7F2] border-t-transparent rounded-full animate-spin" />
+                <span>Joining celebration…</span>
+              </>
+            ) : (
+              <span>Join Wedding Celebration</span>
+            )}
+          </button>
+        </form>
       </div>
     </div>
   );

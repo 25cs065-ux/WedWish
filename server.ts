@@ -6,6 +6,9 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { createPhase2Router } from './server/phase2Routes.ts';
+import { createAdminFirestoreStore } from './server/phase2Service.ts';
 
 dotenv.config();
 
@@ -15,42 +18,57 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-// Load projectId for Firebase ID token verification (requires no IAM roles).
+// Load projectId and firestoreDatabaseId for Firebase Admin SDK.
 interface AppletFirebaseConfig {
   projectId?: string;
+  firestoreDatabaseId?: string;
 }
 
-function loadFirebaseProjectId(): string | null {
-  if (process.env.VITE_FIREBASE_PROJECT_ID) {
-    return process.env.VITE_FIREBASE_PROJECT_ID;
+function loadFirebaseAdminConfig(): { projectId: string | null; firestoreDatabaseId: string | null } {
+  const envProjectId = process.env.VITE_FIREBASE_PROJECT_ID?.trim();
+  if (envProjectId) {
+    const envDbId = process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() || null;
+    return {
+      projectId: envProjectId,
+      firestoreDatabaseId: envDbId && envDbId !== '(default)' ? envDbId : null,
+    };
   }
   const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
-  if (!fs.existsSync(configPath)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as AppletFirebaseConfig;
-    if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-      return parsed.projectId;
+  if (fs.existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as AppletFirebaseConfig;
+      if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
+        const dbId = parsed.firestoreDatabaseId?.trim() || null;
+        return {
+          projectId: parsed.projectId,
+          firestoreDatabaseId: dbId && dbId !== '(default)' ? dbId : null,
+        };
+      }
+    } catch {
+      return { projectId: null, firestoreDatabaseId: null };
     }
-  } catch {
-    return null;
   }
-  return null;
+  return { projectId: null, firestoreDatabaseId: null };
 }
 
-const firebaseProjectId = loadFirebaseProjectId();
+const { projectId: firebaseProjectId, firestoreDatabaseId } = loadFirebaseAdminConfig();
 const adminApp = firebaseProjectId
   ? getApps().length > 0
     ? getApp()
     : initializeApp({ projectId: firebaseProjectId })
   : null;
+const adminDb = adminApp
+  ? firestoreDatabaseId
+    ? getFirestore(adminApp, firestoreDatabaseId)
+    : getFirestore(adminApp)
+  : null;
+const phase2Store = adminDb ? createAdminFirestoreStore(adminDb) : null;
 
 interface AuthenticatedRequest extends Request {
   decodedToken?: DecodedIdToken;
 }
 
-async function requireVerifiedFirebaseUser(
+async function requireAuthenticatedFirebaseUser(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction,
@@ -76,18 +94,37 @@ async function requireVerifiedFirebaseUser(
 
   try {
     const decoded = await getAuth(adminApp).verifyIdToken(idToken);
-    if (!decoded.email_verified) {
+    req.decodedToken = decoded;
+    next();
+  } catch (err) {
+    const firebaseErr = err as { code?: string; message?: string } | null;
+    const code = firebaseErr?.code || 'auth/invalid-id-token';
+    const message = firebaseErr?.message || (err instanceof Error ? err.message : 'Invalid authentication token.');
+    console.error('[WedWish Admin] verifyIdToken failed:', {
+      expectedProjectId: firebaseProjectId,
+      code,
+      message,
+    });
+    res.status(401).json({
+      error: `Authentication verification failed (${code}): ${message} [backend project: ${firebaseProjectId}]`,
+    });
+  }
+}
+
+async function requireVerifiedFirebaseUser(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  await requireAuthenticatedFirebaseUser(req, res, () => {
+    if (!req.decodedToken?.email_verified) {
       res.status(403).json({
         error: 'A verified Google account is required for this operation.',
       });
       return;
     }
-    req.decodedToken = decoded;
     next();
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid authentication token.';
-    res.status(401).json({ error: `Authentication failed: ${message}` });
-  }
+  });
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -143,6 +180,7 @@ async function startServer(): Promise<void> {
     res.json({
       status: 'ok',
       firebaseConfigured: Boolean(firebaseProjectId),
+      firebaseProjectId,
       timestamp: new Date().toISOString(),
     });
   });
@@ -151,6 +189,7 @@ async function startServer(): Promise<void> {
     res.json({
       publicAppUrl: resolvePublicAppUrl(req),
       firebaseConfigured: Boolean(firebaseProjectId),
+      firebaseProjectId,
     });
   });
 
@@ -280,6 +319,57 @@ async function startServer(): Promise<void> {
     },
   );
 
+  // Server-side verification of anonymous (or signed-in) guest Firebase ID token.
+  app.post(
+    '/api/guests/verify',
+    requireAuthenticatedFirebaseUser,
+    (req: AuthenticatedRequest, res: Response) => {
+      const body = req.body as {
+        weddingId?: unknown;
+        guestName?: unknown;
+      };
+
+      const weddingId = typeof body.weddingId === 'string' ? body.weddingId.trim() : '';
+      const guestName = typeof body.guestName === 'string' ? body.guestName.trim() : '';
+      const decoded = req.decodedToken;
+
+      if (!weddingId || weddingId.length < 4 || weddingId.length > 64 || !ID_PATTERN.test(weddingId)) {
+        res.status(400).json({ error: 'Invalid Wedding ID.' });
+        return;
+      }
+      if (guestName.length < 2 || guestName.length > 80) {
+        res.status(400).json({ error: 'Guest name must be between 2 and 80 characters.' });
+        return;
+      }
+      if (!decoded?.uid) {
+        res.status(401).json({ error: 'Unable to verify guest identity.' });
+        return;
+      }
+
+      res.json({
+        verified: true,
+        uid: decoded.uid,
+        isAnonymous: decoded.firebase?.sign_in_provider === 'anonymous',
+        projectId: firebaseProjectId,
+      });
+    },
+  );
+
+  // Phase 2: Wishlist, Atomic Gift Reservations, Cancellations, Guest Suggestions & Surprise Mode
+  app.use(
+    createPhase2Router({
+      store: phase2Store,
+      firebaseProjectId,
+      requireVerifiedFirebaseUser,
+      requireAuthenticatedFirebaseUser,
+    }),
+  );
+
+  // Never fall through to HTML SPA fallback for unmatched /api/* endpoints.
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   if (!IS_PRODUCTION) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -296,7 +386,9 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`WedWish server running on http://0.0.0.0:${PORT}`);
+    console.log(
+      `WedWish server running on http://0.0.0.0:${PORT} (Firebase Admin project: ${firebaseProjectId || 'unconfigured'})`,
+    );
   });
 }
 

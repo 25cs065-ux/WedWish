@@ -40,27 +40,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (cancelled) return;
-      setUser(nextUser);
 
       if (nextUser && !nextUser.isAnonymous) {
         try {
-          const existing = await fetchUserProfile(nextUser.uid);
+          await nextUser.getIdToken();
+          const synced = await syncCoupleUserProfile(nextUser);
           if (!cancelled) {
-            if (existing) {
-              setUserProfile(existing);
-            } else {
-              const synced = await syncCoupleUserProfile(nextUser);
-              if (!cancelled) {
-                setUserProfile(synced);
-              }
-            }
+            setUser(nextUser);
+            setUserProfile(synced);
+            setAuthError(null);
           }
         } catch (err) {
           if (!cancelled) {
+            setUser(nextUser);
+            setUserProfile(null);
             setAuthError(getFriendlyErrorMessage(err));
           }
         }
       } else {
+        setUser(nextUser);
         setUserProfile(null);
       }
 

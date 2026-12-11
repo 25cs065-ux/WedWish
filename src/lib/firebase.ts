@@ -1,4 +1,4 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 import appletConfig from '../../firebase-applet-config.json';
@@ -11,21 +11,23 @@ interface FirebaseRuntimeConfig {
   messagingSenderId: string;
   appId: string;
   firestoreDatabaseId?: string;
+  configSource: 'env' | 'applet-config';
 }
 
 function buildFirebaseConfig(): FirebaseRuntimeConfig {
-  const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
-  const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
+  const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+  const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
 
   if (envApiKey && envProjectId) {
     return {
       apiKey: envApiKey,
-      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || `${envProjectId}.firebaseapp.com`,
+      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || `${envProjectId}.firebaseapp.com`,
       projectId: envProjectId,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
-      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-      appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
-      firestoreDatabaseId: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || '(default)',
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || '',
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
+      appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || '',
+      firestoreDatabaseId: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() || '(default)',
+      configSource: 'env',
     };
   }
 
@@ -37,6 +39,7 @@ function buildFirebaseConfig(): FirebaseRuntimeConfig {
     messagingSenderId: appletConfig.messagingSenderId,
     appId: appletConfig.appId,
     firestoreDatabaseId: appletConfig.firestoreDatabaseId,
+    configSource: 'applet-config',
   };
 }
 
@@ -51,18 +54,29 @@ export const isFirebaseConfigured = Boolean(
 
 export const firebaseProjectId = runtimeConfig.projectId;
 export const firestoreDatabaseId = runtimeConfig.firestoreDatabaseId || '(default)';
+export const firebaseConfigSource = runtimeConfig.configSource;
 
 let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
 
 if (isFirebaseConfigured) {
-  appInstance = initializeApp(runtimeConfig);
+  appInstance = getApps().length > 0 ? getApp() : initializeApp(runtimeConfig);
   authInstance = getAuth(appInstance);
   dbInstance =
     runtimeConfig.firestoreDatabaseId && runtimeConfig.firestoreDatabaseId !== '(default)'
       ? getFirestore(appInstance, runtimeConfig.firestoreDatabaseId)
       : getFirestore(appInstance);
+
+  if (import.meta.env.DEV) {
+    console.info('[WedWish Firebase] Active frontend configuration:', {
+      projectId: appInstance.options.projectId,
+      authDomain: appInstance.options.authDomain,
+      firestoreDatabaseId,
+      configSource: runtimeConfig.configSource,
+      firebaseAppInstances: getApps().length,
+    });
+  }
 }
 
 export const firebaseApp = appInstance as FirebaseApp;
@@ -83,6 +97,9 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  code?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
   operationType: OperationType;
   path: string | null;
   authInfo: {
@@ -104,8 +121,12 @@ export function handleFirestoreError(
   path: string | null,
 ): never {
   const currentUser = auth?.currentUser;
+  const firebaseErr = error as { code?: string; message?: string } | null;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
+    code: firebaseErr?.code,
+    projectId: firebaseProjectId,
+    firestoreDatabaseId,
     authInfo: {
       userId: currentUser?.uid ?? null,
       email: currentUser?.email ?? null,
@@ -125,41 +146,36 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export function getFriendlyErrorMessage(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
+export function getFriendlyErrorMessage(
+  error: unknown,
+  fallback = 'Something went wrong. Please try again.',
+): string {
   if (!(error instanceof Error)) {
+    const unknownErr = error as { code?: string; message?: string } | null;
+    if (unknownErr?.code || unknownErr?.message) {
+      return unknownErr.code ? `${unknownErr.code}: ${unknownErr.message || fallback}` : String(unknownErr.message);
+    }
     return fallback;
   }
 
   try {
     const parsed = JSON.parse(error.message) as Partial<FirestoreErrorInfo>;
     if (typeof parsed.error === 'string') {
-      if (parsed.error.includes('Quota exceeded')) {
-        return 'Daily database quota has been reached. Quota resets at midnight Pacific time.';
-      }
-      if (parsed.error.includes('Missing or insufficient permissions')) {
-        return 'You do not have permission to perform this action. Please sign in with the right account.';
-      }
-      return parsed.error;
+      const codePrefix = parsed.code ? `[${parsed.code}] ` : '';
+      const pathSuffix = parsed.path ? ` (${parsed.operationType || 'op'} ${parsed.path})` : '';
+      const projectSuffix = parsed.projectId ? ` [project: ${parsed.projectId}]` : '';
+      return `${codePrefix}${parsed.error}${pathSuffix}${projectSuffix}`;
     }
   } catch {
-    // Plain error message
+    // Plain or FirebaseError message
   }
 
-  const msg = error.message;
-  if (msg.includes('auth/popup-closed-by-user')) {
-    return 'Sign-in popup was closed before completing. Please try again.';
-  }
-  if (msg.includes('auth/popup-blocked')) {
-    return 'Your browser blocked the sign-in popup. Please allow popups for WedWish and try again.';
-  }
-  if (msg.includes('auth/admin-restricted-operation') || msg.includes('auth/operation-not-allowed')) {
-    return 'Anonymous guest sign-in is not yet enabled in Firebase Authentication. Please enable the Anonymous provider in your Firebase Console.';
-  }
-  if (msg.includes('auth/network-request-failed')) {
-    return 'Network error while connecting to Firebase. Check your connection and try again.';
+  const firebaseErr = error as Error & { code?: string };
+  if (firebaseErr.code) {
+    return `${firebaseErr.code}: ${firebaseErr.message}`;
   }
 
-  return msg || fallback;
+  return error.message || fallback;
 }
 
 // Startup connectivity validation (single one-time check).

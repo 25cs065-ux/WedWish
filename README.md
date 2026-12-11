@@ -1,25 +1,34 @@
-# WedWish — Phase 1 (Foundation)
+# WedWish — Phase 1 & Phase 2 (Foundation, Wishlist & Gift Reservations)
 
 **Your Wedding, Their Wishes, One Beautiful Place.**
 
-WedWish is a mobile-first Indian wedding gifting platform. Phase 1 establishes the core foundation: couple onboarding with Google Sign-In, wedding space creation, single-use partner invitations, scannable print-ready QR codes, and frictionless anonymous guest check-in backed by Firebase Authentication, Cloud Firestore, and an Express Node.js API.
+WedWish is a mobile-first Indian wedding gifting platform built with React, TypeScript, Tailwind CSS, Node.js (Express), Firebase Authentication (Google + Anonymous), and Cloud Firestore.
 
 ---
 
-## Phase 1 Capabilities
+## Capabilities
 
-- **Couple Authentication**: Google Sign-In via Firebase Authentication with persistent user profiles in Firestore (`users/{uid}`).
-- **Wedding Creation**: Validates couple details on the Node.js backend, prevents accidental duplicate weddings per account, and generates a unique `weddingId` (e.g. `WW-8K4M2P`) and shareable `invitationCode` (e.g. `AARAV-MEERA-4829`).
-- **Single-Use Partner Onboarding**: Server-generated 192-bit cryptographic invitation tokens (`/invite/:token`), single-use enforcement via atomic Firestore batch writes and terminal-state security rules, and shared dashboard access for both partners.
-- **Wedding QR Code & Invitation Card**: Generates high-error-correction QR codes pointing to the public production URL and exports a print-ready ivory-and-gold PNG wedding card.
-- **Anonymous Guest Joining**: Guests scan the QR code or enter a Wedding ID / invitation code at `/join/:code`, type only their name, authenticate seamlessly via Firebase Anonymous Authentication, and appear live on the couple's dashboard.
+### Phase 1 (Foundation)
+- **Couple Authentication**: Google Sign-In via Firebase Authentication with persistent user profiles (`users/{uid}`).
+- **Wedding Creation**: Server-validated wedding setup with unique `weddingId` (`WW-XXXXXX`) and `invitationCode`.
+- **Single-Use Partner Onboarding**: Server-minted 192-bit cryptographic invitation tokens (`/invite/:token`), single-use acceptance, and shared co-host dashboard access.
+- **Wedding QR Code & Printable Card**: High-error-correction QR codes pointing to the public app URL with one-click print-ready PNG download.
+- **Anonymous Guest Joining**: Guests scan the QR code or enter a Wedding ID / invitation code at `/join/:code`, enter only their name, authenticate seamlessly via Firebase Anonymous Auth, and check in immediately.
+
+### Phase 2 (Wishlist, Reservations, Guest Suggestions & Surprise Mode)
+- **Couple Wishlist Management**: Add, edit, filter, hide/show, mark received (`COMPLETED`), mark unavailable, and safely delete unreserved gifts (reserved gifts cannot be deleted while active reservations exist).
+- **Atomic Server-Side Gift Reservations**: Guests reserve available gifts through transactional Firebase Admin SDK Firestore operations (`reservations/{reservationId}`), guaranteeing that simultaneous requests never double-reserve a gift.
+- **Guest Privacy Protection**: Public wishlist API responses strictly return safe gift fields only — guest names, UIDs, contact details, and reservation document IDs are never exposed to other guests.
+- **Reservation Cancellation**: Guests can cancel their own `ACTIVE` reservations from **My Reservations** with confirmation; cancellation atomically restores the gift to `AVAILABLE` while preserving the `CANCELLED` reservation record (`cancelledAt`) for audit history. Completed reservations and other guests' reservations cannot be cancelled.
+- **Guest Gift Suggestions**: Guests can suggest new gift ideas (`PENDING`); couples review suggestions under **Guest Suggestions** to atomically approve and convert into an `AVAILABLE` wishlist gift (preventing duplicate conversion) or reject.
+- **Surprise Mode (`Hide Reserved Gifts`)**: Defaults to **ON** (`settings.hideReservedGifts: true`). Enforced both by backend API queries and Firestore security rules — when ON, reserved gifts are hidden from guests; when OFF, reserved gifts appear as **"Already Reserved"** without revealing who reserved them.
 
 ---
 
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router v7, `qrcode`
-- **Backend**: Node.js + Express (`server.ts`) with `firebase-admin/auth` ID token verification
+- **Backend**: Node.js + Express (`server.ts`, `server/phase2Routes.ts`, `server/phase2Service.ts`) with `firebase-admin/auth` & `firebase-admin/firestore`
 - **Database & Auth**: Firebase Firestore & Firebase Authentication (Google + Anonymous)
 
 ---
@@ -27,31 +36,66 @@ WedWish is a mobile-first Indian wedding gifting platform. Phase 1 establishes t
 ## Project Architecture
 
 ```text
-├── server.ts                       # Express server, API validation, CSPRNG token minting & Vite/static serving
-├── firebase-blueprint.json         # Firestore entity schemas & collection path definitions
-├── firestore.rules                 # Zero-trust Firestore Security Rules
-├── security_spec.md                # Security invariants & Dirty Dozen adversarial test payloads
-├── firestore.rules.test.ts         # Security rule verification test suite
-├── .env.example                    # Environment variable template
+├── server.ts                         # Express entry point, Firebase Admin init, Phase 1 + Phase 2 routes
+├── server/
+│   ├── phase2Service.ts              # Transactional wishlist, reservation, cancellation, suggestion & settings logic
+│   └── phase2Routes.ts               # Authenticated Express API endpoints for couples and guests
+├── firebase-blueprint.json           # Firestore entity schemas & collection path definitions
+├── firestore.rules                   # Zero-trust Phase 1 + Phase 2 Firestore Security Rules
+├── firestore.indexes.json            # Composite Firestore indexes for reservations, gifts & suggestions
+├── tests/
+│   └── phase2.test.ts                # 18 automated tests including Two-Phone Concurrent Reservation Race Test
+├── .env.example                      # Environment variable template
 └── src/
     ├── lib/
-    │   ├── firebase.ts             # Firebase SDK init, connection test, structured error handling
-    │   ├── api.ts                  # Authenticated client wrapper for Node.js backend routes
-    │   └── url.ts                  # Production-safe public URL resolver for QR codes & share links
-    ├── types/wedwish.ts            # TypeScript interfaces & blueprint-synced validation constants
-    ├── services/
-    │   ├── authService.ts          # Google Sign-In, Anonymous Auth, and user profile sync
-    │   ├── weddingService.ts       # Atomic wedding creation, live subscriptions, UPI updates
-    │   ├── invitationService.ts    # Partner invitation creation, revocation, atomic acceptance
-    │   └── guestService.ts         # Public wedding directory lookup & duplicate-safe guest joining
-    ├── context/AuthContext.tsx     # Auth readiness gate & React context
-    ├── components/                 # Navbar, Footer, WeddingQRCode, ProtectedCoupleRoute, ErrorBoundary
-    └── pages/                      # LandingPage, LoginPage, CreateWeddingPage, DashboardPage, PartnerInvitePage, GuestJoinPage
+    │   ├── firebase.ts               # Firebase Web SDK singleton init & error mapping
+    │   ├── api.ts                    # Authenticated fetch clients for Phase 1 & Phase 2 endpoints
+    │   └── url.ts                    # Production-safe public URL resolver for QR codes & share links
+    ├── types/wedwish.ts              # Shared Phase 1 & Phase 2 TypeScript types & validators
+    ├── services/                     # Phase 1 Auth, Wedding, Invitation & Guest services
+    ├── components/
+    │   ├── dashboard/                # WishlistTab, SuggestionsTab, ReservationsTab, SettingsTab
+    │   └── guest/                    # GuestWishlistSection, GuestReservationsSection, GuestSuggestSection
+    └── pages/                        # LandingPage, LoginPage, CreateWeddingPage, DashboardPage, PartnerInvitePage, GuestJoinPage
 ```
 
 ---
 
-## Local Installation & Running
+## Phase 2 Backend API Endpoints
+
+### Couple Endpoints (Verified Google ID Token + Couple Ownership Check)
+- `POST /api/weddings/:weddingId/gifts` — Create a wishlist gift
+- `GET /api/weddings/:weddingId/gifts` — List all couple wishlist gifts
+- `PATCH /api/weddings/:weddingId/gifts/:giftId` — Update gift details, visibility, or status (marking `COMPLETED` also completes any active reservation)
+- `DELETE /api/weddings/:weddingId/gifts/:giftId` — Delete an unreserved gift (blocks deleting `RESERVED` gifts)
+- `GET /api/weddings/:weddingId/reservations` — Private couple-only list of all reservations with guest names
+- `GET /api/weddings/:weddingId/suggestions` — List all guest gift suggestions
+- `POST /api/weddings/:weddingId/suggestions/:suggestionId/review` — Atomically `APPROVED` (creates wishlist gift) or `REJECTED`
+- `PATCH /api/weddings/:weddingId/settings` — Toggle `hideReservedGifts` (Surprise Mode)
+
+### Guest Endpoints (Authenticated Anonymous or Signed-In Firebase ID Token + Joined Guest Check)
+- `GET /api/weddings/:weddingId/public-gifts` — Safe guest wishlist enforcing `hideReservedGifts` and stripping all guest/reservation PII
+- `POST /api/weddings/:weddingId/gifts/:giftId/reserve` — Atomic transactional reservation (returns HTTP 409 on conflict)
+- `POST /api/weddings/:weddingId/reservations/:reservationId/cancel` — Atomic cancellation for guest's own `ACTIVE` reservation
+- `GET /api/weddings/:weddingId/my-reservations` — Returns only the authenticated guest's own reservations
+- `POST /api/weddings/:weddingId/suggestions` — Submit a new `PENDING` gift suggestion
+
+---
+
+## Firestore Data Model
+
+- `users/{uid}` — Private couple profiles (owner-only).
+- `weddings/{weddingId}` — Master wedding space (`memberIds`, `settings.hideReservedGifts`).
+- `weddings/{weddingId}/guests/{anonymousUid}` — Guest registrations keyed by `anonymousUid`.
+- `weddings/{weddingId}/gifts/{giftId}` — Couple wishlist gifts (`status`, `visibility`, `category`, `estimatedPrice`, etc.).
+- `weddings/{weddingId}/suggestions/{suggestionId}` — Guest-submitted gift suggestions (`PENDING` / `APPROVED` / `REJECTED`, `convertedGiftId`).
+- `reservations/{reservationId}` — Private top-level collection (client read/write denied in `firestore.rules`; managed exclusively via transactional Admin SDK endpoints).
+- `weddingDirectory/{lookupKey}` — Non-sensitive public lookup entries for wedding code/ID search.
+- `partnerInvitations/{token}` — Single-use, 7-day expiring partner invitations.
+
+---
+
+## Local Setup, Firebase Deployment & Testing
 
 1. **Install dependencies**
    ```bash
@@ -59,43 +103,29 @@ WedWish is a mobile-first Indian wedding gifting platform. Phase 1 establishes t
    ```
 
 2. **Configure environment variables**
-   Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-   Set `APP_URL` to your deployed production domain (so QR codes never encode `localhost` in production). For local/self-hosted Firebase projects outside AI Studio, also fill in the `VITE_FIREBASE_*` variables.
+   Copy `.env.example` to `.env` and populate `APP_URL` and `VITE_FIREBASE_*` for your Firebase project.
 
-3. **Start the development server**
+3. **Firebase Console & IAM Setup**
+   - Enable **Google** and **Anonymous** providers under **Authentication → Sign-in method**.
+   - Deploy Firestore Security Rules (`firestore.rules`) and composite indexes (`firestore.indexes.json`) to your Firebase project:
+     ```bash
+     firebase deploy --only firestore:rules,firestore:indexes
+     ```
+   - Grant **Cloud Datastore User (`roles/datastore.user`)** in GCP IAM on your Firebase project to the server runtime service account so the Firebase Admin SDK can execute transactional reservation writes using Application Default Credentials (never commit service account JSON keys).
+
+4. **Run automated Phase 2 tests (including the Two-Phone Concurrent Reservation Race Test)**
+   ```bash
+   npm test
+   ```
+
+5. **Lint TypeScript and Firestore Security Rules**
+   ```bash
+   npm run lint
+   npm run lint:rules
+   ```
+
+6. **Run development server / production build**
    ```bash
    npm run dev
+   npm run build && NODE_ENV=production npm start
    ```
-   The Express server + Vite frontend run together on `http://localhost:3000`.
-
-4. **Production build**
-   ```bash
-   npm run build
-   NODE_ENV=production npm start
-   ```
-
----
-
-## Firebase Console Setup Requirements
-
-1. **Google Sign-In**: Enabled automatically when provisioned in AI Studio. If self-hosting, enable **Authentication → Sign-in method → Google** and add your production domain to **Authorized domains**.
-2. **Anonymous Authentication (Required for Guest Joining)**:
-   - Open your Firebase Console → **Authentication** → **Sign-in method**
-   - Click **Add new provider** → **Anonymous**
-   - Toggle **Enable** and click **Save**
-3. **Firestore Security Rules**:
-   - Deploy `firestore.rules` to your Firestore database.
-   - Review `firestore.rules` and `security_spec.md` carefully before launching publicly.
-
----
-
-## Firestore Data Model
-
-- `users/{uid}` — Private couple account profiles (owner-only read/write; PII isolated).
-- `weddings/{weddingId}` — Master wedding space restricted to `memberIds` (max 2 partners).
-- `weddings/{weddingId}/guests/{anonymousUid}` — Guest registrations keyed by `anonymousUid` to prevent duplicate entries per guest.
-- `weddingDirectory/{lookupKey}` — Non-sensitive public lookup entries keyed by `weddingId` and `invitationCode` so guests can see couple names and wedding date before joining (zero PII exposed).
-- `partnerInvitations/{token}` — Single-use, 7-day expiring partner invitations keyed by an unguessable 192-bit server-generated token.

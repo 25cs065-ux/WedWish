@@ -1,4 +1,5 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { verifyGuestSessionOnServer } from '../lib/api';
 import { auth, db, handleFirestoreError, isFirebaseConfigured, OperationType } from '../lib/firebase';
 import { signInGuestAnonymously } from './authService';
 import {
@@ -71,10 +72,30 @@ export async function joinWeddingAsGuest(
     throw new Error('Please enter your name (2–80 characters).');
   }
 
-  // Authenticate anonymously if no active Firebase session exists.
+  if (import.meta.env.DEV) {
+    console.info('[WedWish GuestJoin] Starting guest join:', {
+      projectId: auth.app.options.projectId,
+      weddingId,
+      hasExistingAuthUser: Boolean(auth.currentUser),
+      existingUserAnonymous: auth.currentUser?.isAnonymous ?? null,
+    });
+  }
+
+  // Authenticate anonymously via Firebase signInAnonymously(auth) if no active session exists.
   let activeUser = auth.currentUser;
   if (!activeUser) {
     activeUser = await signInGuestAnonymously();
+  }
+
+  // Obtain fresh Firebase ID token and verify it on the backend with the matching Admin SDK project.
+  const idToken = await activeUser.getIdToken();
+  const verification = await verifyGuestSessionOnServer(idToken, {
+    weddingId,
+    guestName,
+  });
+
+  if (import.meta.env.DEV) {
+    console.info('[WedWish GuestJoin] Backend ID token verified:', verification);
   }
 
   // Prevent duplicate entries for the same anonymous user & wedding.

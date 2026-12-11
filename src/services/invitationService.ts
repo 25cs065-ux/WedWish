@@ -196,6 +196,7 @@ export async function acceptPartnerInvitation(
     acceptedAt: now,
   });
   batch.update(doc(db, 'weddings', invitation.weddingId), {
+    partnerUid: acceptingUser.uid,
     memberIds: [invitation.invitedBy, acceptingUser.uid],
     acceptedInvitationToken: invitation.token,
     partner2DisplayName,

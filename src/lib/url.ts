@@ -8,7 +8,7 @@ function isLocalhostUrl(url: string): boolean {
 
 export function getInitialBaseUrl(): string {
   const envUrl = import.meta.env.VITE_PUBLIC_APP_URL?.trim();
-  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+  if (envUrl && /^https?:\/\//i.test(envUrl) && !isLocalhostUrl(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }
   if (typeof window !== 'undefined' && window.location.origin) {

@@ -54,13 +54,26 @@ export async function getUserWeddings(uid: string): Promise<Wedding[]> {
   assertDbReady();
   const path = 'weddings';
   try {
-    const q = query(
-      collection(db, path),
-      where('memberIds', 'array-contains', uid),
-      limit(10),
-    );
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) => docSnap.data() as Wedding);
+    const weddingsCollection = collection(db, path);
+    const createdQuery = query(weddingsCollection, where('createdBy', '==', uid), limit(10));
+    const partnerQuery = query(weddingsCollection, where('partnerUid', '==', uid), limit(10));
+
+    const [createdSnap, partnerSnap] = await Promise.all([
+      getDocs(createdQuery),
+      getDocs(partnerQuery),
+    ]);
+
+    const byId = new Map<string, Wedding>();
+    for (const docSnap of createdSnap.docs) {
+      const data = docSnap.data() as Wedding;
+      byId.set(data.weddingId || docSnap.id, data);
+    }
+    for (const docSnap of partnerSnap.docs) {
+      const data = docSnap.data() as Wedding;
+      byId.set(data.weddingId || docSnap.id, data);
+    }
+
+    return Array.from(byId.values());
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -118,8 +131,12 @@ export async function createWeddingSpace(
     invitationCode: prepared.invitationCode,
     upiId: prepared.upiId,
     createdBy: user.uid,
+    partnerUid: '',
     memberIds: [user.uid],
     partner1DisplayName: creatorDisplayName,
+    settings: {
+      hideReservedGifts: true,
+    },
     status: 'active',
     createdAt: now,
     updatedAt: now,
@@ -173,8 +190,12 @@ export async function createWeddingSpace(
     invitationCode: prepared.invitationCode,
     upiId: prepared.upiId,
     createdBy: user.uid,
+    partnerUid: '',
     memberIds: [user.uid],
     partner1DisplayName: creatorDisplayName,
+    settings: {
+      hideReservedGifts: true,
+    },
     status: 'active',
   };
 }

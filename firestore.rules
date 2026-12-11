@@ -15,7 +15,9 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true;
     }
 
     function isValidId(id) {
@@ -30,6 +32,31 @@ service cloud.firestore {
       return token is string && token.size() >= 16 && token.size() <= 128 && token.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidOptionalUrl(url) {
+      return url is string
+        && url.size() <= 1000
+        && (url == '' || url.matches('^https?://.+'));
+    }
+
+    function isValidGiftCategory(category) {
+      return category in [
+        'Home & Kitchen',
+        'Electronics',
+        'Furniture',
+        'Travel & Experiences',
+        'Decor',
+        'Appliances',
+        'Personal Care',
+        'Other'
+      ];
+    }
+
+    function isRecentServerTime(ts) {
+      return ts is timestamp
+        && ts >= request.time - duration.value(5, 'm')
+        && ts <= request.time + duration.value(5, 'm');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -42,10 +69,46 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == uid;
     }
 
+    function isValidWeddingIdList(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() > 0 ? (list[0] is string && isValidWeddingId(list[0])) : true);
+    }
+
+    function isValidMemberIds(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 2
+        && list[0] is string
+        && isValidId(list[0])
+        && (list.size() == 2 ? (list[1] is string && isValidId(list[1]) && list[1] != list[0]) : true);
+    }
+
+    function isValidWeddingSettings(settings) {
+      return settings is map
+        && settings.keys().hasAll(['hideReservedGifts'])
+        && settings.keys().hasOnly(['hideReservedGifts'])
+        && settings.hideReservedGifts is bool;
+    }
+
     function isWeddingMember(weddingId) {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/weddings/$(weddingId))
-        && request.auth.uid in get(/databases/$(database)/documents/weddings/$(weddingId)).data.memberIds;
+        && (
+          get(/databases/$(database)/documents/weddings/$(weddingId)).data.createdBy == request.auth.uid
+          || get(/databases/$(database)/documents/weddings/$(weddingId)).data.partnerUid == request.auth.uid
+        );
+    }
+
+    function isJoinedGuest(weddingId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/weddings/$(weddingId)/guests/$(request.auth.uid));
+    }
+
+    function weddingHidesReservedGifts(weddingId) {
+      return !exists(/databases/$(database)/documents/weddings/$(weddingId))
+        || !('settings' in get(/databases/$(database)/documents/weddings/$(weddingId)).data)
+        || get(/databases/$(database)/documents/weddings/$(weddingId)).data.settings.hideReservedGifts != false;
     }
 
     // =========================================================================
@@ -59,8 +122,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
-        && data.weddingIds is list && data.weddingIds.size() <= 10
-        && (data.weddingIds.size() == 0 || (data.weddingIds[0] is string && isValidWeddingId(data.weddingIds[0])))
+        && isValidWeddingIdList(data.weddingIds)
         && data.role in ['couple', 'partner']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -75,6 +137,7 @@ service cloud.firestore {
           'invitationCode',
           'upiId',
           'createdBy',
+          'partnerUid',
           'memberIds',
           'status',
           'createdAt',
@@ -88,10 +151,12 @@ service cloud.firestore {
           'invitationCode',
           'upiId',
           'createdBy',
+          'partnerUid',
           'memberIds',
           'partner1DisplayName',
           'partner2DisplayName',
           'acceptedInvitationToken',
+          'settings',
           'status',
           'createdAt',
           'updatedAt'
@@ -103,12 +168,13 @@ service cloud.firestore {
         && data.invitationCode is string && data.invitationCode.size() >= 4 && data.invitationCode.size() <= 48 && data.invitationCode.matches('^[A-Z0-9\\-]+$')
         && data.upiId is string && data.upiId.size() <= 100 && data.upiId.matches('^(|[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z]{2,32})$')
         && isValidId(data.createdBy)
-        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 2
-        && data.memberIds[0] is string && isValidId(data.memberIds[0])
-        && (data.memberIds.size() < 2 || (data.memberIds[1] is string && isValidId(data.memberIds[1]) && data.memberIds[1] != data.memberIds[0]))
+        && data.partnerUid is string && data.partnerUid.size() <= 128 && data.partnerUid.matches('^[a-zA-Z0-9_\\-]*$')
+        && (data.partnerUid == '' || (isValidId(data.partnerUid) && data.partnerUid != data.createdBy))
+        && isValidMemberIds(data.memberIds)
         && (!('partner1DisplayName' in data) || (data.partner1DisplayName is string && data.partner1DisplayName.size() <= 120))
         && (!('partner2DisplayName' in data) || (data.partner2DisplayName is string && data.partner2DisplayName.size() <= 120))
         && (!('acceptedInvitationToken' in data) || (data.acceptedInvitationToken is string && data.acceptedInvitationToken.size() <= 128 && data.acceptedInvitationToken.matches('^[a-zA-Z0-9_\\-]*$')))
+        && (!('settings' in data) || isValidWeddingSettings(data.settings))
         && data.status in ['active', 'archived']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -161,6 +227,99 @@ service cloud.firestore {
         && isValidId(data.anonymousUid)
         && data.anonymousUid == request.auth.uid
         && data.joinedAt is timestamp;
+    }
+
+    function isValidGift(data, weddingId, giftId) {
+      return data.keys().hasAll([
+          'giftId',
+          'weddingId',
+          'title',
+          'description',
+          'category',
+          'estimatedPrice',
+          'imageUrl',
+          'productUrl',
+          'priority',
+          'visibility',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'giftId',
+          'weddingId',
+          'title',
+          'description',
+          'category',
+          'estimatedPrice',
+          'imageUrl',
+          'productUrl',
+          'priority',
+          'visibility',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.giftId)
+        && data.giftId == giftId
+        && isValidWeddingId(data.weddingId)
+        && data.weddingId == weddingId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 600
+        && isValidGiftCategory(data.category)
+        && (data.estimatedPrice == null || (data.estimatedPrice is number && data.estimatedPrice >= 0 && data.estimatedPrice <= 100000000))
+        && isValidOptionalUrl(data.imageUrl)
+        && isValidOptionalUrl(data.productUrl)
+        && data.priority in ['High', 'Medium', 'Low', '']
+        && data.visibility in ['PUBLIC', 'HIDDEN']
+        && data.status in ['AVAILABLE', 'RESERVED', 'COMPLETED', 'UNAVAILABLE']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuggestion(data, weddingId, suggestionId) {
+      return data.keys().hasAll([
+          'suggestionId',
+          'weddingId',
+          'giftName',
+          'category',
+          'estimatedPrice',
+          'description',
+          'productUrl',
+          'suggestedBy',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'suggestionId',
+          'weddingId',
+          'giftName',
+          'category',
+          'estimatedPrice',
+          'description',
+          'productUrl',
+          'suggestedBy',
+          'status',
+          'convertedGiftId',
+          'createdAt',
+          'reviewedAt',
+          'reviewedBy'
+        ])
+        && isValidId(data.suggestionId)
+        && data.suggestionId == suggestionId
+        && isValidWeddingId(data.weddingId)
+        && data.weddingId == weddingId
+        && data.giftName is string && data.giftName.size() >= 1 && data.giftName.size() <= 120
+        && isValidGiftCategory(data.category)
+        && (data.estimatedPrice == null || (data.estimatedPrice is number && data.estimatedPrice >= 0 && data.estimatedPrice <= 100000000))
+        && data.description is string && data.description.size() <= 600
+        && isValidOptionalUrl(data.productUrl)
+        && isValidId(data.suggestedBy)
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED']
+        && (!('convertedGiftId' in data) || data.convertedGiftId == null || isValidId(data.convertedGiftId))
+        && data.createdAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp)
+        && (!('reviewedBy' in data) || data.reviewedBy == null || isValidId(data.reviewedBy));
     }
 
     function isValidPartnerInvitation(data, token) {
@@ -220,8 +379,8 @@ service cloud.firestore {
         && isValidUser(incoming())
         && incoming().weddingIds.size() == 0
         && incoming().role == 'couple'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt);
 
       allow update: if isOwner(uid)
         && isValidId(uid)
@@ -229,7 +388,7 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().updatedAt)
         && (
           // Action: Sync Google display profile
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
@@ -250,23 +409,30 @@ service cloud.firestore {
     match /weddings/{weddingId} {
       allow get: if isVerifiedUser()
         && isValidWeddingId(weddingId)
-        && request.auth.uid in existing().memberIds;
+        && (
+          existing().createdBy == request.auth.uid
+          || existing().partnerUid == request.auth.uid
+        );
 
       allow list: if isVerifiedUser()
-        && request.auth.uid in resource.data.memberIds;
+        && (
+          resource.data.createdBy == request.auth.uid
+          || resource.data.partnerUid == request.auth.uid
+        );
 
       allow create: if isVerifiedUser()
         && isValidWeddingId(weddingId)
         && isValidWedding(incoming())
         && incoming().weddingId == weddingId
         && incoming().createdBy == request.auth.uid
+        && incoming().partnerUid == ''
         && incoming().memberIds.size() == 1
         && incoming().memberIds[0] == request.auth.uid
         && incoming().status == 'active'
         && !('acceptedInvitationToken' in incoming())
         && !('partner2DisplayName' in incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isRecentServerTime(incoming().createdAt)
+        && isRecentServerTime(incoming().updatedAt);
 
       allow update: if isVerifiedUser()
         && isValidWeddingId(weddingId)
@@ -276,23 +442,36 @@ service cloud.firestore {
         && incoming().invitationCode == existing().invitationCode
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isRecentServerTime(incoming().updatedAt)
         && (
           // Action: Couple member updates optional UPI ID
           (
-            request.auth.uid in existing().memberIds
+            (existing().createdBy == request.auth.uid || existing().partnerUid == request.auth.uid)
+            && incoming().partnerUid == existing().partnerUid
             && incoming().memberIds == existing().memberIds
             && incoming().diff(existing()).affectedKeys().hasOnly(['upiId', 'updatedAt'])
           )
           ||
+          // Action: Couple member updates wedding settings (e.g. hideReservedGifts)
+          (
+            (existing().createdBy == request.auth.uid || existing().partnerUid == request.auth.uid)
+            && incoming().partnerUid == existing().partnerUid
+            && incoming().memberIds == existing().memberIds
+            && 'settings' in incoming()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['settings', 'updatedAt'])
+          )
+          ||
           // Action: Partner 2 joins via verified, pending, unexpired single-use invitation (Atomic Batch)
           (
-            existing().memberIds.size() == 1
-            && !(request.auth.uid in existing().memberIds)
+            existing().partnerUid == ''
+            && existing().memberIds.size() == 1
+            && existing().createdBy != request.auth.uid
+            && incoming().partnerUid == request.auth.uid
             && incoming().memberIds.size() == 2
             && incoming().memberIds[0] == existing().memberIds[0]
             && incoming().memberIds[1] == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'partnerUid',
               'memberIds',
               'acceptedInvitationToken',
               'partner2DisplayName',
@@ -332,13 +511,175 @@ service cloud.firestore {
           && isValidWeddingId(weddingId)
           && isValidId(guestId)
           && isValidGuest(incoming(), weddingId, guestId)
-          && incoming().joinedAt == request.time
+          && isRecentServerTime(incoming().joinedAt)
           && exists(/databases/$(database)/documents/weddingDirectory/$(weddingId))
           && get(/databases/$(database)/documents/weddingDirectory/$(weddingId)).data.status == 'active';
 
         allow update: if false;
         allow delete: if false;
       }
+
+      // =======================================================================
+      // Subcollection: /weddings/{weddingId}/gifts/{giftId} (Phase 2 Wishlist)
+      // =======================================================================
+      match /gifts/{giftId} {
+        allow get: if isValidWeddingId(weddingId)
+          && isValidId(giftId)
+          && (
+            isWeddingMember(weddingId)
+            || (
+              isJoinedGuest(weddingId)
+              && existing().visibility == 'PUBLIC'
+              && (
+                existing().status == 'AVAILABLE'
+                || (existing().status == 'RESERVED' && !weddingHidesReservedGifts(weddingId))
+              )
+            )
+          );
+
+        allow list: if isValidWeddingId(weddingId)
+          && (
+            isWeddingMember(weddingId)
+            || (
+              isJoinedGuest(weddingId)
+              && resource.data.visibility == 'PUBLIC'
+              && (
+                resource.data.status == 'AVAILABLE'
+                || (resource.data.status == 'RESERVED' && !weddingHidesReservedGifts(weddingId))
+              )
+            )
+          );
+
+        allow create: if isValidWeddingId(weddingId)
+          && isValidId(giftId)
+          && isWeddingMember(weddingId)
+          && isValidGift(incoming(), weddingId, giftId)
+          && incoming().status == 'AVAILABLE'
+          && isRecentServerTime(incoming().createdAt)
+          && isRecentServerTime(incoming().updatedAt);
+
+        allow update: if isValidWeddingId(weddingId)
+          && isValidId(giftId)
+          && isWeddingMember(weddingId)
+          && isValidGift(incoming(), weddingId, giftId)
+          && incoming().giftId == existing().giftId
+          && incoming().weddingId == existing().weddingId
+          && incoming().createdAt == existing().createdAt
+          && isRecentServerTime(incoming().updatedAt)
+          && (
+            // Action: Couple edits gift metadata or visibility
+            (
+              incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title',
+                'description',
+                'category',
+                'estimatedPrice',
+                'imageUrl',
+                'productUrl',
+                'priority',
+                'visibility',
+                'updatedAt'
+              ])
+            )
+            ||
+            // Action: Couple updates gift lifecycle status (never directly setting RESERVED)
+            (
+              incoming().status in ['AVAILABLE', 'COMPLETED', 'UNAVAILABLE']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidWeddingId(weddingId)
+          && isValidId(giftId)
+          && isWeddingMember(weddingId)
+          && existing().status != 'RESERVED';
+      }
+
+      // =======================================================================
+      // Subcollection: /weddings/{weddingId}/suggestions/{suggestionId} (Phase 2)
+      // =======================================================================
+      match /suggestions/{suggestionId} {
+        allow get: if isValidWeddingId(weddingId)
+          && isValidId(suggestionId)
+          && (
+            isWeddingMember(weddingId)
+            || (isJoinedGuest(weddingId) && existing().suggestedBy == request.auth.uid)
+          );
+
+        allow list: if isValidWeddingId(weddingId)
+          && (
+            isWeddingMember(weddingId)
+            || (isJoinedGuest(weddingId) && resource.data.suggestedBy == request.auth.uid)
+          );
+
+        allow create: if isValidWeddingId(weddingId)
+          && isValidId(suggestionId)
+          && isJoinedGuest(weddingId)
+          && isValidSuggestion(incoming(), weddingId, suggestionId)
+          && incoming().suggestedBy == request.auth.uid
+          && incoming().status == 'PENDING'
+          && (!('convertedGiftId' in incoming()) || incoming().convertedGiftId == null)
+          && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null)
+          && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+          && isRecentServerTime(incoming().createdAt);
+
+        allow update: if isValidWeddingId(weddingId)
+          && isValidId(suggestionId)
+          && isWeddingMember(weddingId)
+          && isValidSuggestion(incoming(), weddingId, suggestionId)
+          // Terminal state locking: only PENDING suggestions can be reviewed once
+          && existing().status == 'PENDING'
+          && incoming().suggestionId == existing().suggestionId
+          && incoming().weddingId == existing().weddingId
+          && incoming().giftName == existing().giftName
+          && incoming().category == existing().category
+          && incoming().estimatedPrice == existing().estimatedPrice
+          && incoming().description == existing().description
+          && incoming().productUrl == existing().productUrl
+          && incoming().suggestedBy == existing().suggestedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().reviewedBy == request.auth.uid
+          && isRecentServerTime(incoming().reviewedAt)
+          && (
+            // Action: Approve suggestion and link to newly created gift
+            (
+              incoming().status == 'APPROVED'
+              && 'convertedGiftId' in incoming()
+              && incoming().convertedGiftId is string
+              && isValidId(incoming().convertedGiftId)
+              && existsAfter(/databases/$(database)/documents/weddings/$(weddingId)/gifts/$(incoming().convertedGiftId))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'convertedGiftId',
+                'reviewedAt',
+                'reviewedBy'
+              ])
+            )
+            ||
+            // Action: Reject suggestion
+            (
+              incoming().status == 'REJECTED'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'reviewedAt',
+                'reviewedBy'
+              ])
+            )
+          );
+
+        allow delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // Collection: /reservations/{reservationId} (PRIVATE - Server Admin SDK ONLY)
+    // =========================================================================
+    match /reservations/{reservationId} {
+      // Strictly deny ALL direct client reads and writes.
+      // Reservations are exclusively created, read, and cancelled via authenticated
+      // backend endpoints using Firebase Admin SDK transactions.
+      allow read, write: if false;
     }
 
     // =========================================================================
@@ -353,7 +694,7 @@ service cloud.firestore {
         && isValidWeddingDirectoryEntry(incoming(), lookupKey)
         && incoming().createdBy == request.auth.uid
         && incoming().status == 'active'
-        && incoming().createdAt == request.time
+        && isRecentServerTime(incoming().createdAt)
         && existsAfter(/databases/$(database)/documents/weddings/$(incoming().weddingId))
         && getAfter(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.createdBy == request.auth.uid;
 
@@ -378,11 +719,11 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && !('acceptedBy' in incoming())
         && !('acceptedAt' in incoming())
-        && incoming().createdAt == request.time
+        && isRecentServerTime(incoming().createdAt)
         && incoming().expiresAt > request.time
         && exists(/databases/$(database)/documents/weddings/$(incoming().weddingId))
         && get(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.createdBy == request.auth.uid
-        && get(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.memberIds.size() == 1;
+        && get(/databases/$(database)/documents/weddings/$(incoming().weddingId)).data.partnerUid == '';
 
       allow update: if isVerifiedUser()
         && isValidToken(token)
@@ -413,9 +754,9 @@ service cloud.firestore {
             && existing().expiresAt > request.time
             && incoming().status == 'accepted'
             && incoming().acceptedBy == request.auth.uid
-            && incoming().acceptedAt == request.time
+            && isRecentServerTime(incoming().acceptedAt)
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedBy', 'acceptedAt'])
-            && getAfter(/databases/$(database)/documents/weddings/$(existing().weddingId)).data.memberIds.hasAny([request.auth.uid])
+            && getAfter(/databases/$(database)/documents/weddings/$(existing().weddingId)).data.partnerUid == request.auth.uid
           )
         );
 

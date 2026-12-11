@@ -103,6 +103,12 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Firebase Auth UID of the partner who created the wedding."
         },
+        "partnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Firebase Auth UID of the invited partner once connected, or empty string before acceptance."
+        },
         "memberIds": {
           "type": "array",
           "description": "Bounded list of up to 2 partner Firebase Auth UIDs with access to this wedding."
@@ -122,6 +128,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]*$",
           "description": "Token ID of the accepted partner invitation used for atomic verification."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Couple-controlled wedding settings including hideReservedGifts (boolean, default true)."
         },
         "status": {
           "type": "string",
@@ -147,6 +157,7 @@
         "invitationCode",
         "upiId",
         "createdBy",
+        "partnerUid",
         "memberIds",
         "status",
         "createdAt",
@@ -366,6 +377,254 @@
         "createdAt",
         "expiresAt"
       ]
+    },
+    "Gift": {
+      "title": "Gift",
+      "description": "Wedding wishlist item owned by a wedding. Strictly excludes guest identities and reservation metadata to preserve gifting privacy.",
+      "type": "object",
+      "properties": {
+        "giftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique gift document ID."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Parent wedding ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Gift title."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Optional gift description."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Home & Kitchen",
+            "Electronics",
+            "Furniture",
+            "Travel & Experiences",
+            "Decor",
+            "Appliances",
+            "Personal Care",
+            "Other"
+          ],
+          "description": "Gift category."
+        },
+        "estimatedPrice": {
+          "type": "number",
+          "description": "Optional estimated price in INR (nullable)."
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional HTTP(S) product image URL."
+        },
+        "productUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional HTTP(S) purchase link."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["High", "Medium", "Low", ""],
+          "description": "Optional gift priority."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["PUBLIC", "HIDDEN"],
+          "description": "Whether the gift is shown on the guest wishlist."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AVAILABLE", "RESERVED", "COMPLETED", "UNAVAILABLE"],
+          "description": "Current reservation lifecycle status of the gift."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "giftId",
+        "weddingId",
+        "title",
+        "description",
+        "category",
+        "imageUrl",
+        "productUrl",
+        "priority",
+        "visibility",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Private server-only reservation record linking a gift to the reserving guest. Direct client access is strictly denied.",
+      "type": "object",
+      "properties": {
+        "reservationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique reservation document ID."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Associated wedding ID."
+        },
+        "giftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Associated gift ID."
+        },
+        "guestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the reserving guest."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "CANCELLED", "COMPLETED"],
+          "description": "Reservation status."
+        },
+        "reservedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when reserved."
+        },
+        "cancelledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when cancelled."
+        }
+      },
+      "required": ["reservationId", "weddingId", "giftId", "guestId", "status", "reservedAt"]
+    },
+    "GiftSuggestion": {
+      "title": "GiftSuggestion",
+      "description": "Guest-submitted gift suggestion pending couple review and optional one-time conversion into an official wishlist gift.",
+      "type": "object",
+      "properties": {
+        "suggestionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique suggestion document ID."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Parent wedding ID."
+        },
+        "giftName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Suggested gift name."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Home & Kitchen",
+            "Electronics",
+            "Furniture",
+            "Travel & Experiences",
+            "Decor",
+            "Appliances",
+            "Personal Care",
+            "Other"
+          ],
+          "description": "Suggested category."
+        },
+        "estimatedPrice": {
+          "type": "number",
+          "description": "Optional estimated price in INR."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Optional suggestion note."
+        },
+        "productUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional product URL."
+        },
+        "suggestedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the suggesting guest."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Review status with terminal locking after APPROVED or REJECTED."
+        },
+        "convertedGiftId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Gift ID created when approved, preventing duplicate conversion."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of suggestion creation."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of couple review."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the reviewing couple member."
+        }
+      },
+      "required": [
+        "suggestionId",
+        "weddingId",
+        "giftName",
+        "category",
+        "description",
+        "productUrl",
+        "suggestedBy",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -380,6 +639,18 @@
     "/weddings/{weddingId}/guests/{guestId}": {
       "schema": { "$ref": "#/entities/Guest" },
       "description": "Guests who joined a specific wedding via anonymous authentication."
+    },
+    "/weddings/{weddingId}/gifts/{giftId}": {
+      "schema": { "$ref": "#/entities/Gift" },
+      "description": "Wedding wishlist items without any guest identity or reservation metadata."
+    },
+    "/weddings/{weddingId}/suggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/GiftSuggestion" },
+      "description": "Guest-submitted gift suggestions pending couple approval or rejection."
+    },
+    "/reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Private server-only gift reservations accessible exclusively through Firebase Admin SDK."
     },
     "/weddingDirectory/{lookupKey}": {
       "schema": { "$ref": "#/entities/WeddingDirectoryEntry" },

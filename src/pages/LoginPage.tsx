@@ -6,8 +6,16 @@ import { getUserWeddings } from '../services/weddingService';
 import { getFriendlyErrorMessage, isFirebaseConfigured } from '../lib/firebase';
 
 export function LoginPage() {
-  const { user, authReady, authBusy, authError, isCoupleUser, signInWithGoogle, clearAuthError } =
-    useAuth();
+  const {
+    user,
+    userProfile,
+    authReady,
+    authBusy,
+    authError,
+    isCoupleUser,
+    signInWithGoogle,
+    clearAuthError,
+  } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectParam = searchParams.get('redirect');
@@ -20,7 +28,7 @@ export function LoginPage() {
       : null;
 
   useEffect(() => {
-    if (!authReady || !isCoupleUser || !user) return;
+    if (!authReady || authBusy || !isCoupleUser || !user || !userProfile) return;
 
     let active = true;
     setResolvingDestination(true);
@@ -49,7 +57,7 @@ export function LoginPage() {
     return () => {
       active = false;
     };
-  }, [authReady, isCoupleUser, user, safeRedirect, navigate]);
+  }, [authReady, authBusy, isCoupleUser, user, userProfile, safeRedirect, navigate]);
 
   const handleGoogleLogin = async () => {
     clearAuthError();
