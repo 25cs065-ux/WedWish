@@ -524,6 +524,25 @@
           "type": "string",
           "format": "date-time",
           "description": "Optional server timestamp when cancelled."
+        },
+        "aiConflictLevel": {
+          "type": "string",
+          "enum": ["duplicate", "similar", "none"],
+          "description": "Optional AI conflict level observed prior to reservation."
+        },
+        "aiMatchingGift": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional existing matching gift title identified by AI."
+        },
+        "aiWarningAccepted": {
+          "type": "boolean",
+          "description": "Optional flag recording whether the guest explicitly proceeded after an AI conflict warning."
+        },
+        "aiCheckedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional timestamp when AI conflict checking ran."
         }
       },
       "required": ["reservationId", "weddingId", "giftId", "guestId", "status", "reservedAt"]
@@ -612,6 +631,25 @@
           "type": "string",
           "maxLength": 128,
           "description": "Firebase Auth UID of the reviewing couple member."
+        },
+        "aiConflictLevel": {
+          "type": "string",
+          "enum": ["duplicate", "similar", "none"],
+          "description": "Optional AI conflict level observed prior to suggestion submission."
+        },
+        "aiMatchingGift": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional existing matching gift title identified by AI."
+        },
+        "aiWarningAccepted": {
+          "type": "boolean",
+          "description": "Optional flag recording whether the guest proceeded despite an AI conflict warning."
+        },
+        "aiCheckedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional timestamp when AI conflict checking ran."
         }
       },
       "required": [

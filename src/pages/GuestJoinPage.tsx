@@ -55,6 +55,7 @@ export function GuestJoinPage() {
   const [myReservations, setMyReservations] = useState<GuestReservationView[]>([]);
   const [guestDataLoading, setGuestDataLoading] = useState(false);
   const [guestDataError, setGuestDataError] = useState<string | null>(null);
+  const [prefilledSuggestionName, setPrefilledSuggestionName] = useState<string>('');
 
   // Fetch public wedding summary when a Wedding ID or invitation code is present in URL.
   useEffect(() => {
@@ -422,6 +423,10 @@ export function GuestJoinPage() {
                 loading={guestDataLoading}
                 onRefresh={refreshGuestWishlistAndReservations}
                 onGoToReservations={() => setActiveSection('reservations')}
+                onSuggestAlternative={(alternativeTitle) => {
+                  setPrefilledSuggestionName(alternativeTitle);
+                  setActiveSection('suggest');
+                }}
               />
             )}
 
@@ -439,6 +444,8 @@ export function GuestJoinPage() {
               <GuestSuggestSection
                 weddingId={weddingSummary!.weddingId}
                 coupleLabel={coupleLabel}
+                prefilledGiftName={prefilledSuggestionName}
+                onPrefillConsumed={() => setPrefilledSuggestionName('')}
               />
             )}
           </div>

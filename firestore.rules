@@ -303,7 +303,11 @@ service cloud.firestore {
           'convertedGiftId',
           'createdAt',
           'reviewedAt',
-          'reviewedBy'
+          'reviewedBy',
+          'aiConflictLevel',
+          'aiMatchingGift',
+          'aiWarningAccepted',
+          'aiCheckedAt'
         ])
         && isValidId(data.suggestionId)
         && data.suggestionId == suggestionId
@@ -319,7 +323,11 @@ service cloud.firestore {
         && (!('convertedGiftId' in data) || data.convertedGiftId == null || isValidId(data.convertedGiftId))
         && data.createdAt is timestamp
         && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp)
-        && (!('reviewedBy' in data) || data.reviewedBy == null || isValidId(data.reviewedBy));
+        && (!('reviewedBy' in data) || data.reviewedBy == null || isValidId(data.reviewedBy))
+        && (!('aiConflictLevel' in data) || data.aiConflictLevel == null || data.aiConflictLevel in ['duplicate', 'similar', 'none'])
+        && (!('aiMatchingGift' in data) || data.aiMatchingGift == null || (data.aiMatchingGift is string && data.aiMatchingGift.size() <= 120))
+        && (!('aiWarningAccepted' in data) || data.aiWarningAccepted is bool)
+        && (!('aiCheckedAt' in data) || data.aiCheckedAt == null || data.aiCheckedAt is timestamp);
     }
 
     function isValidPartnerInvitation(data, token) {

@@ -175,6 +175,10 @@ export interface ReservationRecord {
   status: ReservationStatus;
   reservedAt?: string | null;
   cancelledAt?: string | null;
+  aiConflictLevel?: ConflictLevel | null;
+  aiMatchingGift?: string | null;
+  aiWarningAccepted?: boolean;
+  aiCheckedAt?: string | null;
 }
 
 export interface CoupleReservationView extends ReservationRecord {
@@ -214,6 +218,10 @@ export interface GiftSuggestion {
   createdAt?: string | null;
   reviewedAt?: string | null;
   reviewedBy?: string | null;
+  aiConflictLevel?: ConflictLevel | null;
+  aiMatchingGift?: string | null;
+  aiWarningAccepted?: boolean;
+  aiCheckedAt?: string | null;
 }
 
 export interface CoupleSuggestionView extends GiftSuggestion {
@@ -249,6 +257,42 @@ export interface CreateSuggestionInput {
   estimatedPrice?: number | null;
   description?: string;
   productUrl?: string;
+  aiConflictLevel?: ConflictLevel | null;
+  aiMatchingGift?: string | null;
+  aiWarningAccepted?: boolean;
+}
+
+// ============================================================================
+// Phase 3: AI-Powered Gift Conflict Detection
+// ============================================================================
+
+export type ConflictLevel = 'duplicate' | 'similar' | 'none';
+
+export interface GiftConflictResult {
+  level: ConflictLevel;
+  matchingGift: string | null;
+  reason: string;
+  alternatives: string[];
+}
+
+export interface CheckGiftConflictInput {
+  title: string;
+  description?: string;
+  category?: GiftCategory | string;
+  estimatedPrice?: number | null;
+  excludeGiftId?: string;
+}
+
+export interface CheckGiftConflictResponse {
+  success: true;
+  aiAvailable: boolean;
+  conflict: GiftConflictResult;
+}
+
+export interface AiConflictDecisionInput {
+  aiConflictLevel?: ConflictLevel | null;
+  aiMatchingGift?: string | null;
+  aiWarningAccepted?: boolean;
 }
 
 export function formatWeddingDate(isoDate: string): string {

@@ -1,5 +1,8 @@
 import { auth } from './firebase';
 import type {
+  AiConflictDecisionInput,
+  CheckGiftConflictInput,
+  CheckGiftConflictResponse,
   CoupleReservationView,
   CoupleSuggestionView,
   CreateGiftInput,
@@ -285,9 +288,26 @@ export async function fetchPublicWeddingGifts(
   };
 }
 
+export async function checkWeddingGiftConflict(
+  weddingId: string,
+  payload: CheckGiftConflictInput,
+): Promise<CheckGiftConflictResponse> {
+  const headers = await getAnyAuthenticatedHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/gifts/check-conflict`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    },
+  );
+  return parseResponse<CheckGiftConflictResponse>(res);
+}
+
 export async function reserveWeddingGift(
   weddingId: string,
   giftId: string,
+  aiDecision?: AiConflictDecisionInput,
 ): Promise<{ reservation: ReservationRecord; giftTitle: string }> {
   const headers = await getAnyAuthenticatedHeaders();
   const res = await fetch(
@@ -295,6 +315,7 @@ export async function reserveWeddingGift(
     {
       method: 'POST',
       headers,
+      body: JSON.stringify(aiDecision || {}),
     },
   );
   return parseResponse<{ reservation: ReservationRecord; giftTitle: string }>(res);

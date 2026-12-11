@@ -5,6 +5,8 @@ import {
   GIFT_PRIORITIES,
   VALIDATION_RULES,
   isSafeHttpUrl,
+  type AiConflictDecisionInput,
+  type ConflictLevel,
   type CoupleReservationView,
   type CoupleSuggestionView,
   type CreateGiftInput,
@@ -330,7 +332,40 @@ function serializePublicGift(id: string, data: Record<string, unknown>): PublicG
   };
 }
 
+function sanitizeOptionalAiMetadata(
+  input: AiConflictDecisionInput | undefined,
+  now: unknown,
+): Record<string, unknown> {
+  if (!input) return {};
+  const meta: Record<string, unknown> = {};
+  if (
+    input.aiConflictLevel === 'duplicate' ||
+    input.aiConflictLevel === 'similar' ||
+    input.aiConflictLevel === 'none'
+  ) {
+    meta.aiConflictLevel = input.aiConflictLevel;
+    meta.aiCheckedAt = now;
+  }
+  if (typeof input.aiMatchingGift === 'string') {
+    const trimmed = input.aiMatchingGift.trim().slice(0, VALIDATION_RULES.GIFT_TITLE_MAX);
+    meta.aiMatchingGift = trimmed || null;
+  } else if (input.aiMatchingGift === null && 'aiConflictLevel' in meta) {
+    meta.aiMatchingGift = null;
+  }
+  if (typeof input.aiWarningAccepted === 'boolean') {
+    meta.aiWarningAccepted = input.aiWarningAccepted;
+  }
+  return meta;
+}
+
 function serializeSuggestion(id: string, data: Record<string, unknown>): GiftSuggestion {
+  const aiLevel =
+    data.aiConflictLevel === 'duplicate' ||
+    data.aiConflictLevel === 'similar' ||
+    data.aiConflictLevel === 'none'
+      ? (data.aiConflictLevel as ConflictLevel)
+      : null;
+
   return {
     suggestionId: typeof data.suggestionId === 'string' ? data.suggestionId : id,
     weddingId: String(data.weddingId || ''),
@@ -345,10 +380,22 @@ function serializeSuggestion(id: string, data: Record<string, unknown>): GiftSug
     createdAt: toIsoString(data.createdAt),
     reviewedAt: toIsoString(data.reviewedAt),
     reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : null,
+    aiConflictLevel: aiLevel,
+    aiMatchingGift: typeof data.aiMatchingGift === 'string' ? data.aiMatchingGift : null,
+    aiWarningAccepted:
+      typeof data.aiWarningAccepted === 'boolean' ? data.aiWarningAccepted : undefined,
+    aiCheckedAt: toIsoString(data.aiCheckedAt),
   };
 }
 
 function serializeReservation(id: string, data: Record<string, unknown>): ReservationRecord {
+  const aiLevel =
+    data.aiConflictLevel === 'duplicate' ||
+    data.aiConflictLevel === 'similar' ||
+    data.aiConflictLevel === 'none'
+      ? (data.aiConflictLevel as ConflictLevel)
+      : null;
+
   return {
     reservationId: typeof data.reservationId === 'string' ? data.reservationId : id,
     weddingId: String(data.weddingId || ''),
@@ -357,6 +404,11 @@ function serializeReservation(id: string, data: Record<string, unknown>): Reserv
     status: (data.status as ReservationStatus) || 'ACTIVE',
     reservedAt: toIsoString(data.reservedAt),
     cancelledAt: toIsoString(data.cancelledAt),
+    aiConflictLevel: aiLevel,
+    aiMatchingGift: typeof data.aiMatchingGift === 'string' ? data.aiMatchingGift : null,
+    aiWarningAccepted:
+      typeof data.aiWarningAccepted === 'boolean' ? data.aiWarningAccepted : undefined,
+    aiCheckedAt: toIsoString(data.aiCheckedAt),
   };
 }
 
@@ -843,6 +895,7 @@ export class Phase2Service {
     weddingId: string,
     giftId: string,
     uid: string,
+    aiDecision?: AiConflictDecisionInput,
   ): Promise<{ reservation: ReservationRecord; giftTitle: string }> {
     const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
     const cleanGiftId = assertValidId(giftId, 'Gift ID');
@@ -908,6 +961,7 @@ export class Phase2Service {
         status: 'ACTIVE' satisfies ReservationStatus,
         reservedAt: now,
         cancelledAt: null,
+        ...sanitizeOptionalAiMetadata(aiDecision, now),
       };
 
       tx.setDoc(`reservations/${reservationId}`, reservationData);
@@ -1076,6 +1130,7 @@ export class Phase2Service {
       createdAt: now,
       reviewedAt: null,
       reviewedBy: null,
+      ...sanitizeOptionalAiMetadata(input, now),
     };
 
     await this.store.setDoc(`weddings/${cleanWeddingId}/suggestions/${suggestionId}`, record);

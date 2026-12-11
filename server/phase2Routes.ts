@@ -1,7 +1,10 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
+import { GiftConflictDetectionService } from './conflictDetectionService.ts';
 import { Phase2Error, Phase2Service, type Phase2Store } from './phase2Service.ts';
 import type {
+  AiConflictDecisionInput,
+  CheckGiftConflictInput,
   CreateGiftInput,
   CreateSuggestionInput,
   UpdateGiftInput,
@@ -77,6 +80,7 @@ export function createPhase2Router({
   requireAuthenticatedFirebaseUser,
 }: Phase2RouterOptions): Router {
   const router = Router();
+  const conflictService = store ? new GiftConflictDetectionService(store) : null;
 
   const getService = (res: Response): Phase2Service | null => {
     if (!store) {
@@ -268,6 +272,31 @@ export function createPhase2Router({
     },
   );
 
+  // Phase 3: AI-Powered Gift Conflict Detection
+  router.post(
+    '/api/weddings/:weddingId/gifts/check-conflict',
+    requireAuthenticatedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (!conflictService) {
+        res.status(503).json({
+          error: 'Firebase Firestore backend is not configured on the server.',
+          code: 'BACKEND_UNCONFIGURED',
+        });
+        return;
+      }
+      try {
+        const result = await conflictService.checkGiftConflict(
+          String(req.params.weddingId || ''),
+          req.decodedToken!.uid,
+          (req.body || {}) as CheckGiftConflictInput,
+        );
+        res.json(result);
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
   router.post(
     '/api/weddings/:weddingId/gifts/:giftId/reserve',
     requireAuthenticatedFirebaseUser,
@@ -275,10 +304,12 @@ export function createPhase2Router({
       const service = getService(res);
       if (!service) return;
       try {
+        const body = (req.body || {}) as AiConflictDecisionInput;
         const result = await service.reserveGift(
           String(req.params.weddingId || ''),
           String(req.params.giftId || ''),
           req.decodedToken!.uid,
+          body,
         );
         res.status(201).json(result);
       } catch (err) {

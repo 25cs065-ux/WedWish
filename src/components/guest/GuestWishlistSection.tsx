@@ -7,13 +7,15 @@ import {
   Gift,
   RefreshCw,
 } from 'lucide-react';
-import { reserveWeddingGift } from '../../lib/api';
+import { checkWeddingGiftConflict, reserveWeddingGift } from '../../lib/api';
 import {
   GIFT_CATEGORIES,
   formatInrPrice,
   isSafeHttpUrl,
+  type CheckGiftConflictResponse,
   type PublicGift,
 } from '../../types/wedwish';
+import { GiftConflictModal } from './GiftConflictModal';
 
 interface GuestWishlistSectionProps {
   weddingId: string;
@@ -22,7 +24,19 @@ interface GuestWishlistSectionProps {
   loading: boolean;
   onRefresh: () => Promise<void>;
   onGoToReservations: () => void;
+  onSuggestAlternative?: (alternativeTitle: string) => void;
 }
+
+const CLIENT_FALLBACK_CONFLICT: CheckGiftConflictResponse = {
+  success: true,
+  aiAvailable: false,
+  conflict: {
+    level: 'none',
+    matchingGift: null,
+    reason: 'Gift conflict checking is temporarily unavailable. You can continue.',
+    alternatives: [],
+  },
+};
 
 export function GuestWishlistSection({
   weddingId,
@@ -31,28 +45,74 @@ export function GuestWishlistSection({
   loading,
   onRefresh,
   onGoToReservations,
+  onSuggestAlternative,
 }: GuestWishlistSectionProps) {
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [checkingGiftId, setCheckingGiftId] = useState<string | null>(null);
   const [reservingGiftId, setReservingGiftId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmedGiftTitle, setConfirmedGiftTitle] = useState<string | null>(null);
+
+  // Phase 3 conflict preview modal state prior to atomic reservation
+  const [pendingGift, setPendingGift] = useState<PublicGift | null>(null);
+  const [conflictAnalysis, setConflictAnalysis] = useState<CheckGiftConflictResponse | null>(null);
 
   const filteredGifts = useMemo(() => {
     if (categoryFilter === 'ALL') return gifts;
     return gifts.filter((gift) => gift.category === categoryFilter);
   }, [gifts, categoryFilter]);
 
-  const handleReserve = async (gift: PublicGift) => {
-    if (reservingGiftId || gift.status !== 'AVAILABLE') return;
-    setReservingGiftId(gift.giftId);
+  const handleStartReserveFlow = async (gift: PublicGift) => {
+    if (checkingGiftId || reservingGiftId || gift.status !== 'AVAILABLE') return;
+    setCheckingGiftId(gift.giftId);
     setError(null);
     setConfirmedGiftTitle(null);
 
     try {
-      const result = await reserveWeddingGift(weddingId, gift.giftId);
-      setConfirmedGiftTitle(result.giftTitle || gift.title);
+      // Compare this wishlist gift against OTHER gifts/reservations in this wedding (excluding itself).
+      const analysis = await checkWeddingGiftConflict(weddingId, {
+        title: gift.title,
+        description: gift.description,
+        category: gift.category,
+        estimatedPrice: gift.estimatedPrice,
+        excludeGiftId: gift.giftId,
+      });
+      setPendingGift(gift);
+      setConflictAnalysis(analysis);
+    } catch {
+      // AI failure never blocks reservation — show fallback notice and allow guest to continue.
+      setPendingGift(gift);
+      setConflictAnalysis(CLIENT_FALLBACK_CONFLICT);
+    } finally {
+      setCheckingGiftId(null);
+    }
+  };
+
+  const handleConfirmReservation = async () => {
+    if (!pendingGift || reservingGiftId) return;
+    const targetGift = pendingGift;
+    const analysis = conflictAnalysis;
+    const hadWarning =
+      Boolean(analysis?.aiAvailable) &&
+      (analysis?.conflict.level === 'duplicate' || analysis?.conflict.level === 'similar');
+
+    setReservingGiftId(targetGift.giftId);
+    setError(null);
+
+    try {
+      // Always execute the exact Phase 2 atomic server-side reservation transaction.
+      const result = await reserveWeddingGift(weddingId, targetGift.giftId, {
+        aiConflictLevel: analysis?.aiAvailable ? analysis.conflict.level : undefined,
+        aiMatchingGift: analysis?.aiAvailable ? analysis.conflict.matchingGift : undefined,
+        aiWarningAccepted: hadWarning ? true : undefined,
+      });
+      setPendingGift(null);
+      setConflictAnalysis(null);
+      setConfirmedGiftTitle(result.giftTitle || targetGift.title);
       await onRefresh();
     } catch (err) {
+      setPendingGift(null);
+      setConflictAnalysis(null);
       setError(
         err instanceof Error
           ? err.message
@@ -63,6 +123,18 @@ export function GuestWishlistSection({
     } finally {
       setReservingGiftId(null);
     }
+  };
+
+  const handlePickAnother = () => {
+    if (reservingGiftId) return;
+    setPendingGift(null);
+    setConflictAnalysis(null);
+  };
+
+  const handleSelectAlternative = (alternativeTitle: string) => {
+    setPendingGift(null);
+    setConflictAnalysis(null);
+    onSuggestAlternative?.(alternativeTitle);
   };
 
   return (
@@ -164,7 +236,8 @@ export function GuestWishlistSection({
           {filteredGifts.map((gift) => {
             const isAvailable = gift.status === 'AVAILABLE';
             const isReserved = gift.status === 'RESERVED';
-            const isBusy = reservingGiftId === gift.giftId;
+            const isChecking = checkingGiftId === gift.giftId;
+            const isReserving = reservingGiftId === gift.giftId;
             const safeImage = gift.imageUrl && isSafeHttpUrl(gift.imageUrl) ? gift.imageUrl : '';
             const safeProductUrl =
               gift.productUrl && isSafeHttpUrl(gift.productUrl) ? gift.productUrl : '';
@@ -242,11 +315,16 @@ export function GuestWishlistSection({
                   {isAvailable ? (
                     <button
                       type="button"
-                      onClick={() => void handleReserve(gift)}
-                      disabled={Boolean(reservingGiftId)}
+                      onClick={() => void handleStartReserveFlow(gift)}
+                      disabled={Boolean(checkingGiftId || reservingGiftId)}
                       className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium hover:bg-[#3A3330] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                     >
-                      {isBusy ? (
+                      {isChecking ? (
+                        <>
+                          <span className="w-4 h-4 border-2 border-[#FAF7F2] border-t-transparent rounded-full animate-spin" />
+                          <span>Checking for similar gifts…</span>
+                        </>
+                      ) : isReserving ? (
                         <>
                           <span className="w-4 h-4 border-2 border-[#FAF7F2] border-t-transparent rounded-full animate-spin" />
                           <span>Reserving gift…</span>
@@ -269,6 +347,17 @@ export function GuestWishlistSection({
           })}
         </div>
       )}
+
+      <GiftConflictModal
+        open={Boolean(pendingGift && conflictAnalysis)}
+        proposedTitle={pendingGift?.title || ''}
+        analysis={conflictAnalysis}
+        confirming={Boolean(reservingGiftId)}
+        confirmLabel="Confirm Reservation"
+        onProceed={() => void handleConfirmReservation()}
+        onPickAnother={handlePickAnother}
+        onSelectAlternative={onSuggestAlternative ? handleSelectAlternative : undefined}
+      />
     </section>
   );
 }
