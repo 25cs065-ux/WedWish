@@ -26,6 +26,20 @@ export const VALIDATION_RULES = {
   GIFT_DESCRIPTION_MAX: 600,
   GIFT_URL_MAX: 1000,
   GIFT_PRICE_MAX: 100_000_000,
+  // Phase 4 validation limits (Dream Funds & Shagun)
+  FUND_TITLE_MIN: 2,
+  FUND_TITLE_MAX: 100,
+  FUND_DESCRIPTION_MAX: 500,
+  FUND_GOAL_MIN: 1,
+  FUND_GOAL_MAX: 50_000_000,
+  CONTRIBUTION_MIN_INR: 1,
+  CONTRIBUTION_DEFAULT_MAX_INR: 500_000,
+  BLESSING_MAX: 400,
+  RECEIVING_NAME_MAX: 120,
+  UTR_MIN: 6,
+  UTR_MAX: 35,
+  UTR_PATTERN: /^[A-Za-z0-9][A-Za-z0-9\-_/]{5,34}$/,
+  REJECTION_REASON_MAX: 300,
 } as const;
 
 export const GIFT_CATEGORIES = [
@@ -75,6 +89,7 @@ export interface Wedding {
   weddingDate: string;
   invitationCode: string;
   upiId: string;
+  receivingName?: string;
   createdBy: string;
   partnerUid: string;
   memberIds: string[];
@@ -295,6 +310,214 @@ export interface AiConflictDecisionInput {
   aiWarningAccepted?: boolean;
 }
 
+// ============================================================================
+// Phase 4: Shagun Contributions, Dream Funds, Unified Dashboard & PDF Export
+// ============================================================================
+
+export const DREAM_FUND_CATEGORIES = [
+  'Dream Honeymoon',
+  'First Home Fund',
+  'Home Appliances',
+  'Dream Vacation',
+  'Future Savings',
+  'Wedding Celebration',
+  'Custom Goal',
+] as const;
+
+export type DreamFundCategory = (typeof DREAM_FUND_CATEGORIES)[number];
+
+export type DreamFundStatus = 'ACTIVE' | 'PAUSED' | 'CLOSED';
+export type ContributionStatus = 'PENDING' | 'CONFIRMED' | 'REJECTED';
+
+export const SUGGESTED_SHAGUN_AMOUNTS = [101, 501, 1001, 2001] as const;
+
+export interface DreamFund {
+  fundId: string;
+  weddingId: string;
+  title: string;
+  description: string;
+  category: DreamFundCategory;
+  goalAmount: number;
+  coverImageUrl: string;
+  status: DreamFundStatus;
+  confirmedTotal: number;
+  confirmedCount: number;
+  progressPercent: number;
+  remainingAmount: number;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * Guest-safe Dream Fund response containing strictly confirmed aggregates.
+ * Never exposes pending totals, rejected totals, or individual guest records.
+ */
+export type PublicDreamFund = DreamFund;
+
+export interface WeddingUpiPublicInfo {
+  upiId: string;
+  receivingName: string;
+  upiConfigured: boolean;
+  maxContributionAmount: number;
+}
+
+export interface DreamFundsResponse {
+  funds: DreamFund[];
+  upi: WeddingUpiPublicInfo;
+  role: 'couple' | 'guest';
+}
+
+export interface CreateDreamFundInput {
+  title: string;
+  description?: string;
+  category: DreamFundCategory;
+  goalAmount: number;
+  coverImageUrl?: string;
+}
+
+export interface UpdateDreamFundInput {
+  title?: string;
+  description?: string;
+  category?: DreamFundCategory;
+  goalAmount?: number;
+  coverImageUrl?: string;
+  status?: DreamFundStatus;
+}
+
+export interface ContributionRecord {
+  contributionId: string;
+  weddingId: string;
+  fundId: string;
+  guestId: string;
+  amount: number;
+  blessing: string;
+  paymentReference: string;
+  transactionReference: string | null;
+  status: ContributionStatus;
+  submittedAt: string | null;
+  confirmedAt: string | null;
+  confirmedBy: string | null;
+  rejectedAt: string | null;
+  rejectedBy: string | null;
+  rejectionReason: string | null;
+}
+
+export interface CoupleContributionView extends ContributionRecord {
+  guestName: string;
+  fundTitle: string;
+  fundCategory: DreamFundCategory | string;
+}
+
+export interface GuestContributionView {
+  contributionId: string;
+  weddingId: string;
+  fundId: string;
+  fundTitle: string;
+  amount: number;
+  blessing: string;
+  paymentReference: string;
+  transactionReferenceMasked: string | null;
+  hasTransactionReference: boolean;
+  status: ContributionStatus;
+  submittedAt: string | null;
+  confirmedAt: string | null;
+  rejectedAt: string | null;
+  rejectionReason: string | null;
+}
+
+export interface CreateContributionInput {
+  amount: number;
+  blessing?: string;
+}
+
+export interface CreatedContributionResponse {
+  contribution: GuestContributionView;
+  payment: {
+    upiUri: string;
+    upiId: string;
+    receivingName: string;
+    amount: number;
+    currency: 'INR';
+    paymentNote: string;
+    paymentReference: string;
+    fundTitle: string;
+  };
+}
+
+export interface SubmitTransactionReferenceInput {
+  transactionReference: string;
+}
+
+export interface RejectContributionInput {
+  rejectionReason?: string;
+}
+
+export type DashboardActivityType =
+  | 'GUEST_JOINED'
+  | 'GIFT_SUGGESTED'
+  | 'GIFT_RESERVED'
+  | 'RESERVATION_CANCELLED'
+  | 'SHAGUN_SUBMITTED'
+  | 'SHAGUN_CONFIRMED'
+  | 'DREAM_FUND_CREATED';
+
+export interface DashboardActivityItem {
+  id: string;
+  type: DashboardActivityType;
+  title: string;
+  detail: string;
+  timestamp: string;
+}
+
+export interface UnifiedDashboardData {
+  generatedAt: string;
+  wedding: {
+    weddingId: string;
+    partner1Name: string;
+    partner2Name: string;
+    weddingDate: string;
+    invitationCode: string;
+    partnerConnected: boolean;
+    memberCount: number;
+    upiId: string;
+    receivingName: string;
+    hideReservedGifts: boolean;
+  };
+  guests: {
+    totalRegistered: number;
+    joinedLast7Days: number;
+    recent: Array<{
+      guestId: string;
+      guestName: string;
+      joinedAt: string | null;
+    }>;
+  };
+  wishlist: {
+    totalGifts: number;
+    availableGifts: number;
+    reservedGifts: number;
+    completedGifts: number;
+    unavailableGifts: number;
+    pendingSuggestions: number;
+    approvedSuggestions: number;
+    rejectedSuggestions: number;
+  };
+  shagun: {
+    dreamFundCount: number;
+    activeFundCount: number;
+    totalGoalAmount: number;
+    totalConfirmedAmount: number;
+    totalPendingAmount: number;
+    totalRejectedAmount: number;
+    confirmedTransactionCount: number;
+    pendingTransactionCount: number;
+    rejectedTransactionCount: number;
+    overallProgressPercent: number;
+    funds: DreamFund[];
+  };
+  recentActivity: DashboardActivityItem[];
+}
+
 export function formatWeddingDate(isoDate: string): string {
   if (!VALIDATION_RULES.DATE_PATTERN.test(isoDate)) {
     return isoDate;
@@ -325,11 +548,24 @@ export function formatInrPrice(amount: number | null | undefined): string {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) {
     return '';
   }
+  const hasDecimals = Math.round(amount * 100) % 100 !== 0;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
   }).format(amount);
+}
+
+export function maskTransactionReference(ref: string | null | undefined): string | null {
+  if (!ref) return null;
+  const clean = ref.trim();
+  if (!clean) return null;
+  if (clean.length <= 4) return clean;
+  if (clean.length <= 8) {
+    return `${clean.slice(0, 2)}${'•'.repeat(clean.length - 4)}${clean.slice(-2)}`;
+  }
+  return `${clean.slice(0, 3)}${'•'.repeat(Math.min(clean.length - 7, 8))}${clean.slice(-4)}`;
 }
 
 export function isSafeHttpUrl(raw: string): boolean {

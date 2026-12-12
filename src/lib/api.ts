@@ -3,15 +3,26 @@ import type {
   AiConflictDecisionInput,
   CheckGiftConflictInput,
   CheckGiftConflictResponse,
+  ContributionStatus,
+  CoupleContributionView,
   CoupleReservationView,
   CoupleSuggestionView,
+  CreateContributionInput,
+  CreateDreamFundInput,
+  CreatedContributionResponse,
   CreateGiftInput,
   CreateSuggestionInput,
+  DreamFund,
+  DreamFundsResponse,
   GiftSuggestion,
+  GuestContributionView,
   GuestReservationView,
   PublicGift,
   ReservationRecord,
+  UnifiedDashboardData,
+  UpdateDreamFundInput,
   UpdateGiftInput,
+  WeddingUpiPublicInfo,
   WishlistGift,
 } from '../types/wedwish';
 
@@ -360,4 +371,277 @@ export async function submitGuestGiftSuggestion(
   const data = await parseResponse<{ suggestion: GiftSuggestion }>(res);
   return data.suggestion;
 }
+
+// ============================================================================
+// Phase 4: Shagun Contributions, Dream Funds, Unified Dashboard & PDF Reports
+// ============================================================================
+
+export async function updateWeddingUpiOnServer(
+  weddingId: string,
+  payload: { upiId?: string; receivingName?: string },
+): Promise<WeddingUpiPublicInfo> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(`/api/weddings/${encodeURIComponent(weddingId)}/upi`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ upi: WeddingUpiPublicInfo }>(res);
+  return data.upi;
+}
+
+export async function fetchDreamFunds(weddingId: string): Promise<DreamFundsResponse> {
+  const headers = await getAnyAuthenticatedHeaders();
+  const res = await fetch(`/api/weddings/${encodeURIComponent(weddingId)}/funds`, {
+    headers,
+  });
+  const data = await parseResponse<DreamFundsResponse>(res);
+  return {
+    funds: Array.isArray(data.funds) ? data.funds : [],
+    upi: data.upi,
+    role: data.role,
+  };
+}
+
+export async function createDreamFund(
+  weddingId: string,
+  payload: CreateDreamFundInput,
+): Promise<DreamFund> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(`/api/weddings/${encodeURIComponent(weddingId)}/funds`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ fund: DreamFund }>(res);
+  return data.fund;
+}
+
+export async function updateDreamFund(
+  weddingId: string,
+  fundId: string,
+  payload: UpdateDreamFundInput,
+): Promise<DreamFund> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/funds/${encodeURIComponent(fundId)}`,
+    {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(payload),
+    },
+  );
+  const data = await parseResponse<{ fund: DreamFund }>(res);
+  return data.fund;
+}
+
+export async function pauseDreamFund(weddingId: string, fundId: string): Promise<DreamFund> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/funds/${encodeURIComponent(fundId)}/pause`,
+    {
+      method: 'POST',
+      headers,
+    },
+  );
+  const data = await parseResponse<{ fund: DreamFund }>(res);
+  return data.fund;
+}
+
+export async function resumeDreamFund(weddingId: string, fundId: string): Promise<DreamFund> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/funds/${encodeURIComponent(fundId)}/resume`,
+    {
+      method: 'POST',
+      headers,
+    },
+  );
+  const data = await parseResponse<{ fund: DreamFund }>(res);
+  return data.fund;
+}
+
+export async function deleteDreamFund(weddingId: string, fundId: string): Promise<void> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/funds/${encodeURIComponent(fundId)}`,
+    {
+      method: 'DELETE',
+      headers,
+    },
+  );
+  await parseResponse<{ deleted: boolean }>(res);
+}
+
+export async function createGuestContribution(
+  weddingId: string,
+  fundId: string,
+  payload: CreateContributionInput,
+): Promise<CreatedContributionResponse> {
+  const headers = await getAnyAuthenticatedHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/funds/${encodeURIComponent(fundId)}/contributions`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    },
+  );
+  return parseResponse<CreatedContributionResponse>(res);
+}
+
+export async function submitGuestTransactionReference(
+  weddingId: string,
+  contributionId: string,
+  transactionReference: string,
+): Promise<{ contribution: GuestContributionView; message: string }> {
+  const headers = await getAnyAuthenticatedHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/contributions/${encodeURIComponent(contributionId)}/submit-reference`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ transactionReference }),
+    },
+  );
+  return parseResponse<{ contribution: GuestContributionView; message: string }>(res);
+}
+
+export async function fetchGuestContributions(
+  weddingId: string,
+): Promise<GuestContributionView[]> {
+  const headers = await getAnyAuthenticatedHeaders();
+  const res = await fetch(`/api/weddings/${encodeURIComponent(weddingId)}/my-contributions`, {
+    headers,
+  });
+  const data = await parseResponse<{ contributions?: GuestContributionView[] }>(res);
+  return Array.isArray(data.contributions) ? data.contributions : [];
+}
+
+export async function fetchCoupleContributions(
+  weddingId: string,
+  options?: {
+    status?: 'ALL' | ContributionStatus;
+    sort?: 'newest' | 'oldest' | 'highest' | 'lowest';
+  },
+): Promise<CoupleContributionView[]> {
+  const headers = await getBearerHeaders();
+  const params = new URLSearchParams();
+  if (options?.status && options.status !== 'ALL') {
+    params.set('status', options.status);
+  }
+  if (options?.sort) {
+    params.set('sort', options.sort);
+  }
+  const query = params.toString();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/contributions${query ? `?${query}` : ''}`,
+    { headers },
+  );
+  const data = await parseResponse<{ contributions?: CoupleContributionView[] }>(res);
+  return Array.isArray(data.contributions) ? data.contributions : [];
+}
+
+export async function confirmCoupleContribution(
+  weddingId: string,
+  contributionId: string,
+): Promise<{ contribution: CoupleContributionView; fund: DreamFund }> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/contributions/${encodeURIComponent(contributionId)}/confirm`,
+    {
+      method: 'POST',
+      headers,
+    },
+  );
+  return parseResponse<{ contribution: CoupleContributionView; fund: DreamFund }>(res);
+}
+
+export async function rejectCoupleContribution(
+  weddingId: string,
+  contributionId: string,
+  rejectionReason?: string,
+): Promise<CoupleContributionView> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(
+    `/api/weddings/${encodeURIComponent(weddingId)}/contributions/${encodeURIComponent(contributionId)}/reject`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ rejectionReason: rejectionReason || '' }),
+    },
+  );
+  const data = await parseResponse<{ contribution: CoupleContributionView }>(res);
+  return data.contribution;
+}
+
+export async function fetchUnifiedCoupleDashboard(
+  weddingId: string,
+): Promise<UnifiedDashboardData> {
+  const headers = await getBearerHeaders();
+  const res = await fetch(`/api/weddings/${encodeURIComponent(weddingId)}/dashboard`, {
+    headers,
+  });
+  const data = await parseResponse<{ dashboard: UnifiedDashboardData }>(res);
+  return data.dashboard;
+}
+
+async function downloadAuthenticatedPdf(
+  url: string,
+  fallbackFilename: string,
+  headers: Record<string, string>,
+): Promise<void> {
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: headers.Authorization,
+      Accept: 'application/pdf',
+    },
+  });
+
+  if (!res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const errData = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(errData?.error || `Failed to generate PDF report (status ${res.status}).`);
+    }
+    throw new Error(`Failed to generate PDF report (status ${res.status}).`);
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  }
+}
+
+export async function downloadCoupleWeddingReportPdf(weddingId: string): Promise<void> {
+  const headers = await getBearerHeaders();
+  await downloadAuthenticatedPdf(
+    `/api/weddings/${encodeURIComponent(weddingId)}/reports/wedding-summary`,
+    `WedWish-${weddingId}-Wedding-Report.pdf`,
+    headers,
+  );
+}
+
+export async function downloadGuestSafeSummaryPdf(weddingId: string): Promise<void> {
+  const headers = await getAnyAuthenticatedHeaders();
+  await downloadAuthenticatedPdf(
+    `/api/weddings/${encodeURIComponent(weddingId)}/reports/guest-summary`,
+    `WedWish-${weddingId}-Guest-Summary.pdf`,
+    headers,
+  );
+}
+
 

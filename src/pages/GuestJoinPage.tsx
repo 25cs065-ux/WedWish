@@ -5,16 +5,27 @@ import {
   BookmarkCheck,
   Calendar,
   CheckCircle2,
+  Coins,
+  Download,
   Gift,
+  HeartHandshake,
   Home,
   Lightbulb,
   QrCode,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { GuestContributionsSection } from '../components/guest/GuestContributionsSection';
 import { GuestReservationsSection } from '../components/guest/GuestReservationsSection';
+import { GuestShagunSection } from '../components/guest/GuestShagunSection';
 import { GuestSuggestSection } from '../components/guest/GuestSuggestSection';
 import { GuestWishlistSection } from '../components/guest/GuestWishlistSection';
-import { fetchGuestReservations, fetchPublicWeddingGifts } from '../lib/api';
+import {
+  downloadGuestSafeSummaryPdf,
+  fetchDreamFunds,
+  fetchGuestContributions,
+  fetchGuestReservations,
+  fetchPublicWeddingGifts,
+} from '../lib/api';
 import { getFriendlyErrorMessage } from '../lib/firebase';
 import {
   getExistingGuestRegistration,
@@ -24,13 +35,22 @@ import {
 import {
   formatWeddingDate,
   normalizeLookupCode,
+  type DreamFund,
+  type GuestContributionView,
   type GuestRecord,
   type GuestReservationView,
   type PublicGift,
   type WeddingDirectoryEntry,
+  type WeddingUpiPublicInfo,
 } from '../types/wedwish';
 
-type GuestSection = 'home' | 'wishlist' | 'reservations' | 'suggest';
+type GuestSection =
+  | 'home'
+  | 'wishlist'
+  | 'reservations'
+  | 'suggest'
+  | 'shagun'
+  | 'contributions';
 
 export function GuestJoinPage() {
   const { code } = useParams<{ code?: string }>();
@@ -48,14 +68,18 @@ export function GuestJoinPage() {
   const [joinedGuest, setJoinedGuest] = useState<GuestRecord | null>(null);
   const [alreadyJoined, setAlreadyJoined] = useState(false);
 
-  // Phase 2 Guest Navigation & State
+  // Guest Navigation & Phase 2/4 State
   const [activeSection, setActiveSection] = useState<GuestSection>('wishlist');
   const [publicGifts, setPublicGifts] = useState<PublicGift[]>([]);
   const [hideReservedGifts, setHideReservedGifts] = useState<boolean>(true);
   const [myReservations, setMyReservations] = useState<GuestReservationView[]>([]);
+  const [dreamFunds, setDreamFunds] = useState<DreamFund[]>([]);
+  const [upiInfo, setUpiInfo] = useState<WeddingUpiPublicInfo | null>(null);
+  const [myContributions, setMyContributions] = useState<GuestContributionView[]>([]);
   const [guestDataLoading, setGuestDataLoading] = useState(false);
   const [guestDataError, setGuestDataError] = useState<string | null>(null);
   const [prefilledSuggestionName, setPrefilledSuggestionName] = useState<string>('');
+  const [downloadingSummary, setDownloadingSummary] = useState(false);
 
   // Fetch public wedding summary when a Wedding ID or invitation code is present in URL.
   useEffect(() => {
@@ -122,14 +146,16 @@ export function GuestJoinPage() {
 
   const activeWeddingId = weddingSummary?.weddingId;
 
-  const refreshGuestWishlistAndReservations = useCallback(async () => {
+  const refreshGuestHubData = useCallback(async () => {
     if (!activeWeddingId || !joinedGuest) return;
     setGuestDataLoading(true);
     setGuestDataError(null);
     try {
-      const [wishlistResult, reservationList] = await Promise.all([
+      const [wishlistResult, reservationList, fundsResult, contributionList] = await Promise.all([
         fetchPublicWeddingGifts(activeWeddingId),
         fetchGuestReservations(activeWeddingId),
+        fetchDreamFunds(activeWeddingId),
+        fetchGuestContributions(activeWeddingId),
       ]);
       setPublicGifts(Array.isArray(wishlistResult.gifts) ? wishlistResult.gifts : []);
       setHideReservedGifts(
@@ -138,8 +164,11 @@ export function GuestJoinPage() {
           : true,
       );
       setMyReservations(Array.isArray(reservationList) ? reservationList : []);
+      setDreamFunds(Array.isArray(fundsResult.funds) ? fundsResult.funds : []);
+      setUpiInfo(fundsResult.upi || null);
+      setMyContributions(Array.isArray(contributionList) ? contributionList : []);
     } catch (err) {
-      setGuestDataError(err instanceof Error ? err.message : 'Unable to load wishlist right now.');
+      setGuestDataError(err instanceof Error ? err.message : 'Unable to load wedding data right now.');
     } finally {
       setGuestDataLoading(false);
     }
@@ -147,8 +176,8 @@ export function GuestJoinPage() {
 
   useEffect(() => {
     if (!joinedGuest || !activeWeddingId) return;
-    void refreshGuestWishlistAndReservations();
-  }, [joinedGuest, activeWeddingId, refreshGuestWishlistAndReservations]);
+    void refreshGuestHubData();
+  }, [joinedGuest, activeWeddingId, refreshGuestHubData]);
 
   const handleCodeLookupSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -182,6 +211,21 @@ export function GuestJoinPage() {
       setJoinError(getFriendlyErrorMessage(err, 'Could not complete your wedding check-in.'));
     } finally {
       setJoining(false);
+    }
+  };
+
+  const handleDownloadGuestSummary = async () => {
+    if (!activeWeddingId || downloadingSummary) return;
+    setDownloadingSummary(true);
+    setGuestDataError(null);
+    try {
+      await downloadGuestSafeSummaryPdf(activeWeddingId);
+    } catch (err) {
+      setGuestDataError(
+        err instanceof Error ? err.message : 'Unable to download Guest-Safe Summary PDF.',
+      );
+    } finally {
+      setDownloadingSummary(false);
     }
   };
 
@@ -256,10 +300,12 @@ export function GuestJoinPage() {
 
   const coupleLabel = `${weddingSummary!.partner1Name} & ${weddingSummary!.partner2Name}`;
 
-  // Mode 2: Joined Guest Wedding Hub (Home, Wishlist, My Reservations, Suggest a Gift)
+  // Mode 2: Joined Guest Wedding Hub
   if (joinedGuest) {
     const safePublicGifts = Array.isArray(publicGifts) ? publicGifts : [];
     const safeReservations = Array.isArray(myReservations) ? myReservations : [];
+    const safeFunds = Array.isArray(dreamFunds) ? dreamFunds : [];
+    const safeContributions = Array.isArray(myContributions) ? myContributions : [];
     const activeReservationCount = safeReservations.filter((r) => r.status === 'ACTIVE').length;
 
     const navItems: Array<{
@@ -277,6 +323,13 @@ export function GuestJoinPage() {
         count: activeReservationCount,
       },
       { id: 'suggest', label: 'Suggest a Gift', icon: Lightbulb },
+      { id: 'shagun', label: 'Send Shagun', icon: Coins, count: safeFunds.length },
+      {
+        id: 'contributions',
+        label: 'My Contributions',
+        icon: HeartHandshake,
+        count: safeContributions.length,
+      },
     ];
 
     return (
@@ -308,7 +361,7 @@ export function GuestJoinPage() {
           {/* Guest Navigation Tabs */}
           <nav
             aria-label="Wedding guest navigation"
-            className="mt-6 flex items-center gap-2 overflow-x-auto pb-1 border-b border-[#E6DDD3]"
+            className="mt-6 flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#E6DDD3]"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -318,7 +371,7 @@ export function GuestJoinPage() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveSection(item.id)}
-                  className={`min-h-[44px] px-4 py-2.5 rounded-t-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                  className={`min-h-[44px] px-3.5 py-2.5 rounded-t-xl text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
                     isActive
                       ? 'border-[#221E1C] text-[#221E1C] bg-[#FFFDFA]'
                       : 'border-transparent text-[#6E635C] hover:text-[#221E1C] hover:bg-[#FFFDFA]/60'
@@ -364,7 +417,7 @@ export function GuestJoinPage() {
                     : `You've officially joined ${coupleLabel}'s wedding celebration on WedWish.`}
                 </p>
 
-                <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mx-auto text-left">
+                <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-3xl mx-auto text-left">
                   <button
                     type="button"
                     onClick={() => setActiveSection('wishlist')}
@@ -374,6 +427,18 @@ export function GuestJoinPage() {
                     <p className="text-sm font-semibold text-[#221E1C]">Browse Gift Wishlist</p>
                     <p className="mt-1 text-xs text-[#6E635C]">
                       Reserve an available gift for the couple
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('shagun')}
+                    className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer"
+                  >
+                    <Coins className="w-5 h-5 text-[#9A784C] mb-3" />
+                    <p className="text-sm font-semibold text-[#221E1C]">Send Shagun</p>
+                    <p className="mt-1 text-xs text-[#6E635C]">
+                      Bless the couple&apos;s Dream Funds via UPI
                     </p>
                   </button>
 
@@ -393,6 +458,20 @@ export function GuestJoinPage() {
 
                   <button
                     type="button"
+                    onClick={() => setActiveSection('contributions')}
+                    className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer"
+                  >
+                    <HeartHandshake className="w-5 h-5 text-[#9A784C] mb-3" />
+                    <p className="text-sm font-semibold text-[#221E1C]">My Contributions</p>
+                    <p className="mt-1 text-xs text-[#6E635C]">
+                      {safeContributions.length === 0
+                        ? 'Track your Shagun verification status'
+                        : `${safeContributions.length} Shagun submission${safeContributions.length === 1 ? '' : 's'}`}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setActiveSection('suggest')}
                     className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer"
                   >
@@ -400,6 +479,21 @@ export function GuestJoinPage() {
                     <p className="text-sm font-semibold text-[#221E1C]">Suggest a Gift</p>
                     <p className="mt-1 text-xs text-[#6E635C]">
                       Share a new gift idea with the couple
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={downloadingSummary}
+                    onClick={() => void handleDownloadGuestSummary()}
+                    className="p-5 rounded-2xl border border-[#E6DDD3] bg-[#FAF7F2]/70 hover:bg-[#F5EFE7] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="w-5 h-5 text-[#9A784C] mb-3" />
+                    <p className="text-sm font-semibold text-[#221E1C]">
+                      {downloadingSummary ? 'Preparing PDF…' : 'Guest-Safe Summary'}
+                    </p>
+                    <p className="mt-1 text-xs text-[#6E635C]">
+                      Download public wedding &amp; Dream Fund PDF
                     </p>
                   </button>
                 </div>
@@ -421,7 +515,7 @@ export function GuestJoinPage() {
                 gifts={publicGifts}
                 hideReservedGifts={hideReservedGifts}
                 loading={guestDataLoading}
-                onRefresh={refreshGuestWishlistAndReservations}
+                onRefresh={refreshGuestHubData}
                 onGoToReservations={() => setActiveSection('reservations')}
                 onSuggestAlternative={(alternativeTitle) => {
                   setPrefilledSuggestionName(alternativeTitle);
@@ -435,7 +529,7 @@ export function GuestJoinPage() {
                 weddingId={weddingSummary!.weddingId}
                 reservations={myReservations}
                 loading={guestDataLoading}
-                onRefresh={refreshGuestWishlistAndReservations}
+                onRefresh={refreshGuestHubData}
                 onBrowseWishlist={() => setActiveSection('wishlist')}
               />
             )}
@@ -446,6 +540,28 @@ export function GuestJoinPage() {
                 coupleLabel={coupleLabel}
                 prefilledGiftName={prefilledSuggestionName}
                 onPrefillConsumed={() => setPrefilledSuggestionName('')}
+              />
+            )}
+
+            {activeSection === 'shagun' && (
+              <GuestShagunSection
+                weddingId={weddingSummary!.weddingId}
+                guestName={joinedGuest.guestName}
+                funds={safeFunds}
+                upi={upiInfo}
+                loading={guestDataLoading}
+                onRefresh={refreshGuestHubData}
+                onGoToContributions={() => setActiveSection('contributions')}
+              />
+            )}
+
+            {activeSection === 'contributions' && (
+              <GuestContributionsSection
+                weddingId={weddingSummary!.weddingId}
+                contributions={safeContributions}
+                loading={guestDataLoading}
+                onRefresh={refreshGuestHubData}
+                onBrowseFunds={() => setActiveSection('shagun')}
               />
             )}
           </div>

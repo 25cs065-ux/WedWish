@@ -1,15 +1,23 @@
-import { useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, ShieldCheck } from 'lucide-react';
-import { updateWeddingSettingsOnServer } from '../../lib/api';
-import { updateWeddingUpiId } from '../../services/weddingService';
-import type { Wedding } from '../../types/wedwish';
+import { useEffect, useState, type FormEvent } from 'react';
+import { AlertCircle, CheckCircle2, IndianRupee, ShieldCheck } from 'lucide-react';
+import { updateWeddingSettingsOnServer, updateWeddingUpiOnServer } from '../../lib/api';
+import {
+  VALIDATION_RULES,
+  type Wedding,
+  type WeddingUpiPublicInfo,
+} from '../../types/wedwish';
 
 interface SettingsTabProps {
   wedding: Wedding;
   onSettingsUpdated: (hideReservedGifts: boolean) => void;
+  onUpiUpdated?: (upi: WeddingUpiPublicInfo) => void;
 }
 
-export function SettingsTab({ wedding, onSettingsUpdated }: SettingsTabProps) {
+export function SettingsTab({
+  wedding,
+  onSettingsUpdated,
+  onUpiUpdated,
+}: SettingsTabProps) {
   const hideReservedGifts = wedding.settings?.hideReservedGifts ?? true;
 
   const [toggling, setToggling] = useState(false);
@@ -17,9 +25,19 @@ export function SettingsTab({ wedding, onSettingsUpdated }: SettingsTabProps) {
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
 
   const [upiDraft, setUpiDraft] = useState(wedding.upiId || '');
+  const [receivingNameDraft, setReceivingNameDraft] = useState(
+    wedding.receivingName || `${wedding.partner1Name} & ${wedding.partner2Name}`,
+  );
   const [upiSaving, setUpiSaving] = useState(false);
   const [upiNotice, setUpiNotice] = useState<string | null>(null);
   const [upiError, setUpiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUpiDraft(wedding.upiId || '');
+    setReceivingNameDraft(
+      wedding.receivingName || `${wedding.partner1Name} & ${wedding.partner2Name}`,
+    );
+  }, [wedding.upiId, wedding.receivingName, wedding.partner1Name, wedding.partner2Name]);
 
   const handleToggleSurpriseMode = async () => {
     if (toggling) return;
@@ -51,10 +69,18 @@ export function SettingsTab({ wedding, onSettingsUpdated }: SettingsTabProps) {
     setUpiError(null);
     setUpiNotice(null);
     try {
-      await updateWeddingUpiId(wedding.weddingId, upiDraft);
-      setUpiNotice('Wedding UPI ID saved.');
+      const updated = await updateWeddingUpiOnServer(wedding.weddingId, {
+        upiId: upiDraft.trim(),
+        receivingName: receivingNameDraft.trim(),
+      });
+      onUpiUpdated?.(updated);
+      setUpiNotice(
+        updated.upiConfigured
+          ? `Shagun UPI settings saved (${updated.upiId} · ${updated.receivingName}).`
+          : 'UPI ID cleared. Guests will see that UPI Shagun is not yet configured.',
+      );
     } catch (err) {
-      setUpiError(err instanceof Error ? err.message : 'Unable to update UPI ID.');
+      setUpiError(err instanceof Error ? err.message : 'Unable to update UPI settings.');
     } finally {
       setUpiSaving(false);
     }
@@ -62,6 +88,93 @@ export function SettingsTab({ wedding, onSettingsUpdated }: SettingsTabProps) {
 
   return (
     <div className="space-y-6">
+      {/* Shagun UPI Settings */}
+      <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
+        <div className="flex items-start justify-between gap-4 pb-6 border-b border-[#ECE3D8]">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#221E1C]">
+              Shagun Receiving UPI Details
+            </h2>
+            <p className="mt-1 text-sm text-[#5E544E] max-w-2xl">
+              Configure the UPI ID and payee name displayed when guests contribute Shagun to your
+              Dream Funds. Payments go directly from guests&apos; UPI apps to your bank account, and
+              you verify each transaction manually in Shagun Management.
+            </p>
+          </div>
+          <IndianRupee className="w-5 h-5 text-[#9A784C] shrink-0 mt-1" />
+        </div>
+
+        {upiNotice && (
+          <div className="mt-5 p-3.5 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6] text-sm text-[#2F6B48] flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{upiNotice}</span>
+          </div>
+        )}
+        {upiError && (
+          <div
+            role="alert"
+            className="mt-5 p-3.5 rounded-xl bg-[#FDF2F2] border border-[#EBCACA] text-sm text-[#8F2D2D] flex items-start gap-2.5"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{upiError}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSaveUpi} className="mt-6 space-y-4 max-w-xl">
+          <div>
+            <label
+              htmlFor="settings-upi-id"
+              className="block text-xs font-medium text-[#5E544E] mb-1.5"
+            >
+              Receiving UPI ID
+            </label>
+            <input
+              id="settings-upi-id"
+              type="text"
+              value={upiDraft}
+              onChange={(e) => setUpiDraft(e.target.value)}
+              placeholder="e.g., couple@okhdfcbank or 9876543210@ybl"
+              maxLength={VALIDATION_RULES.UPI_MAX}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm font-mono-code text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
+            />
+            <p className="mt-1.5 text-xs text-[#7A6E66]">
+              Used to build NPCI UPI intent links and scannable QR codes for your Dream Funds.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="settings-receiving-name"
+              className="block text-xs font-medium text-[#5E544E] mb-1.5"
+            >
+              Receiving Payee Name
+            </label>
+            <input
+              id="settings-receiving-name"
+              type="text"
+              value={receivingNameDraft}
+              onChange={(e) => setReceivingNameDraft(e.target.value)}
+              placeholder={`${wedding.partner1Name} & ${wedding.partner2Name}`}
+              maxLength={VALIDATION_RULES.RECEIVING_NAME_MAX}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
+            />
+            <p className="mt-1.5 text-xs text-[#7A6E66]">
+              Shown to guests in their UPI app and QR payment instructions.
+            </p>
+          </div>
+
+          <div className="pt-1">
+            <button
+              type="submit"
+              disabled={upiSaving}
+              className="min-h-[44px] px-5 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium hover:bg-[#3A3330] cursor-pointer disabled:opacity-50"
+            >
+              {upiSaving ? 'Saving…' : 'Save UPI Settings'}
+            </button>
+          </div>
+        </form>
+      </section>
+
       {/* Surprise Mode / Hide Reserved Gifts */}
       <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
         <div className="flex items-start justify-between gap-4 pb-6 border-b border-[#ECE3D8]">
@@ -101,10 +214,8 @@ export function SettingsTab({ wedding, onSettingsUpdated }: SettingsTabProps) {
                 Hide reserved gifts from guests
               </p>
               <span
-                className={`text-xs font-medium px-2 py-0.5 rounded-md border ${
-                  hideReservedGifts
-                    ? 'bg-[#EEF6F0] text-[#2F6B48] border-[#CFE5D6]'
-                    : 'bg-[#F2F0EE] text-[#5E544E] border-[#DDD6CF]'
+                className={`text-xs font-semibold ${
+                  hideReservedGifts ? 'text-[#2F6B48]' : 'text-[#6E635C]'
                 }`}
               >
                 {hideReservedGifts ? 'ON · Surprise Mode' : 'OFF'}
@@ -139,45 +250,6 @@ export function SettingsTab({ wedding, onSettingsUpdated }: SettingsTabProps) {
             />
           </button>
         </div>
-      </section>
-
-      {/* UPI Settings */}
-      <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
-        <h3 className="font-display text-2xl font-semibold text-[#221E1C]">
-          Wedding UPI ID (Optional)
-        </h3>
-        <p className="mt-1 text-sm text-[#5E544E]">
-          Saved on your wedding profile for future cash-blessing features.
-        </p>
-
-        {upiNotice && (
-          <div className="mt-4 p-3 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6] text-xs text-[#2F6B48]">
-            {upiNotice}
-          </div>
-        )}
-        {upiError && (
-          <div className="mt-4 p-3 rounded-xl bg-[#FDF2F2] border border-[#EBCACA] text-xs text-[#8F2D2D]">
-            {upiError}
-          </div>
-        )}
-
-        <form onSubmit={handleSaveUpi} className="mt-4 flex flex-col sm:flex-row gap-3 max-w-lg">
-          <input
-            type="text"
-            value={upiDraft}
-            onChange={(e) => setUpiDraft(e.target.value)}
-            placeholder="name@okhdfcbank"
-            maxLength={100}
-            className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm font-mono-code text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
-          />
-          <button
-            type="submit"
-            disabled={upiSaving}
-            className="min-h-[44px] px-5 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium hover:bg-[#3A3330] cursor-pointer disabled:opacity-50"
-          >
-            {upiSaving ? 'Saving…' : 'Save UPI ID'}
-          </button>
-        </form>
       </section>
     </div>
   );

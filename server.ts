@@ -9,6 +9,7 @@ import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createPhase2Router } from './server/phase2Routes.ts';
 import { createAdminFirestoreStore } from './server/phase2Service.ts';
+import { createPhase4Router } from './server/phase4Routes.ts';
 
 dotenv.config();
 
@@ -355,9 +356,19 @@ async function startServer(): Promise<void> {
     },
   );
 
-  // Phase 2: Wishlist, Atomic Gift Reservations, Cancellations, Guest Suggestions & Surprise Mode
+  // Phase 2 & 3: Wishlist, Atomic Gift Reservations, Cancellations, Guest Suggestions, AI Conflict Detection & Surprise Mode
   app.use(
     createPhase2Router({
+      store: phase2Store,
+      firebaseProjectId,
+      requireVerifiedFirebaseUser,
+      requireAuthenticatedFirebaseUser,
+    }),
+  );
+
+  // Phase 4: Shagun Contributions, Dream Funds, Unified Couple Dashboard & PDF Exports
+  app.use(
+    createPhase4Router({
       store: phase2Store,
       firebaseProjectId,
       requireVerifiedFirebaseUser,

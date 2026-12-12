@@ -1,8 +1,8 @@
-# WedWish — Phase 1, Phase 2 & Phase 3 (Foundation, Wishlist, Reservations & AI Gift Conflict Detection)
+# WedWish — Phases 1, 2, 3 & 4 (Foundation, Wishlist, AI Conflict Detection, Shagun, Dream Funds & PDF Reports)
 
 **Your Wedding, Their Wishes, One Beautiful Place.**
 
-WedWish is a mobile-first Indian wedding gifting platform built with React, TypeScript, Tailwind CSS, Node.js (Express), Firebase Authentication (Google + Anonymous), Cloud Firestore, and server-side Google Gemini AI (`@google/genai`).
+WedWish is a mobile-first Indian wedding gifting and Shagun platform built with React, TypeScript, Tailwind CSS, Node.js (Express), Firebase Authentication (Google + Anonymous), Cloud Firestore, server-side Google Gemini AI (`@google/genai`), NPCI UPI QR/intent payments, and server-side PDF report generation (`jsPDF` + `jspdf-autotable`).
 
 ---
 
@@ -35,12 +35,24 @@ WedWish is a mobile-first Indian wedding gifting platform built with React, Type
 - **Graceful AI Failure Fallback**: If Gemini is unconfigured, timed out, rate-limited, or returns invalid output, the endpoint responds cleanly with `{ success: true, aiAvailable: false, conflict: { level: 'none', matchingGift: null, reason: 'Gift conflict checking is temporarily unavailable. You can continue.', alternatives: [] } }` so guests are never blocked.
 - **Optional AI Decision Metadata**: When a guest proceeds via **Add Anyway**, Phase 2's normal atomic reservation transaction or suggestion creation runs unchanged and optionally records `aiConflictLevel`, `aiMatchingGift`, `aiWarningAccepted`, and `aiCheckedAt`.
 
+### Phase 4 (Shagun Contributions, Dream Funds, Unified Couple Dashboard & PDF Export)
+- **Couple Dream Funds**: Create, edit, pause, resume, close, and safely delete empty Dream Funds (funds with any contributions cannot be deleted and return HTTP 409). Categories include `Dream Honeymoon`, `First Home Fund`, `Home Appliances`, `Dream Vacation`, `Future Savings`, `Wedding Celebration`, and `Custom Goal`.
+- **Zero-Trust Manual UPI Shagun Flow**:
+  - Couples configure their receiving **UPI ID** and **Payee Name** in Settings (`PATCH /api/weddings/:weddingId/upi`).
+  - Guests select an active Dream Fund, choose a suggested INR preset (`₹101`, `₹501`, `₹1,001`, `₹2,001`) or custom amount (up to 2 decimal places, capped by `SHAGUN_MAX_AMOUNT_INR`), add an optional blessing, and receive an NPCI UPI payment intent link (`upi://pay?...`), a scannable UPI QR code, and copyable manual UPI details.
+  - Contributions always start as `PENDING`. Guests return and submit their UPI Transaction Reference / UTR (`6–35` alphanumeric characters, duplicate-checked across the wedding, single-submission locked). **UPI links/QRs and UTR submissions never auto-confirm payments.**
+- **Couple Shagun Verification**: Under **Shagun Management**, couples filter (`All`, `Pending`, `Confirmed`, `Rejected`), sort (`Newest`, `Oldest`, `Highest`, `Lowest`), inspect full details, and manually **Confirm Payment** (atomic Firestore transaction updating `status -> CONFIRMED`, `confirmedBy`, `confirmedAt`, and incrementing `dreamFund.confirmedTotal` & `confirmedCount` exactly once) or **Reject Payment** (with optional rejection reason, excluded from totals).
+- **Unified Couple Dashboard**: 9 cohesive tabs (`Overview`, `Guests`, `Wishlist`, `Reservations`, `Guest Suggestions`, `Dream Funds`, `Shagun Management`, `Reports`, `Settings`) powered by live Firestore listeners and `GET /api/weddings/:weddingId/dashboard`, including real timestamped Recent Activity and Quick Actions.
+- **Server-Side PDF Reports**:
+  - **Confidential Wedding Report** (`GET /api/weddings/:weddingId/reports/wedding-summary`, couple-only): 5-section A4 PDF covering Wedding Summary, Guest Summary, Wishlist Summary, Shagun Summary, and Private Contribution Ledger (guest names, Dream Funds, amounts, UTRs, dates, statuses).
+  - **Guest-Safe Summary** (`GET /api/weddings/:weddingId/reports/guest-summary`, joined guest or couple): Privacy-protected A4 PDF containing only public wedding details, wishlist availability counts, and confirmed Dream Fund totals — strictly zero guest names, UTRs, blessings, or pending/rejected records.
+
 ---
 
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router v7, `qrcode`
-- **Backend**: Node.js + Express (`server.ts`, `server/phase2Routes.ts`, `server/phase2Service.ts`, `server/conflictDetectionService.ts`, `server/geminiClient.ts`) with `firebase-admin/auth`, `firebase-admin/firestore`, `@google/genai`, and `zod`
+- **Backend**: Node.js + Express (`server.ts`, `server/phase2Routes.ts`, `server/phase2Service.ts`, `server/conflictDetectionService.ts`, `server/geminiClient.ts`, `server/phase4Routes.ts`, `server/phase4Service.ts`, `server/pdfReportService.ts`) with `firebase-admin/auth`, `firebase-admin/firestore`, `@google/genai`, `zod`, `jspdf`, and `jspdf-autotable`
 - **Database & Auth**: Firebase Firestore & Firebase Authentication (Google + Anonymous)
 
 ---
@@ -95,6 +107,24 @@ WedWish is a mobile-first Indian wedding gifting platform built with React, Type
 - `POST /api/weddings/:weddingId/reservations/:reservationId/cancel` — Atomic cancellation for guest's own `ACTIVE` reservation
 - `GET /api/weddings/:weddingId/my-reservations` — Returns only the authenticated guest's own reservations
 - `POST /api/weddings/:weddingId/suggestions` — Submit a new `PENDING` gift suggestion (preserves original multilingual input and accepts optional AI decision metadata)
+
+### Phase 4 Endpoints (Dream Funds, Shagun, Unified Dashboard & PDF Reports)
+- `PATCH /api/weddings/:weddingId/upi` — Couple: update receiving `upiId` and `receivingName`
+- `POST /api/weddings/:weddingId/funds` — Couple: create Dream Fund
+- `GET /api/weddings/:weddingId/funds` — Couple (all funds) or Guest (active & read-only closed funds with safe confirmed totals)
+- `PATCH /api/weddings/:weddingId/funds/:fundId` — Couple: update Dream Fund details or mark `CLOSED`
+- `DELETE /api/weddings/:weddingId/funds/:fundId` — Couple: delete empty Dream Fund (returns 409 if any contributions exist)
+- `POST /api/weddings/:weddingId/funds/:fundId/pause` — Couple: pause Dream Fund
+- `POST /api/weddings/:weddingId/funds/:fundId/resume` — Couple: resume paused Dream Fund
+- `POST /api/weddings/:weddingId/funds/:fundId/contributions` — Guest: create `PENDING` contribution & receive NPCI UPI URI
+- `POST /api/weddings/:weddingId/contributions/:contributionId/submit-reference` — Guest: submit unique UTR (remains `PENDING`)
+- `GET /api/weddings/:weddingId/my-contributions` — Guest: view strictly own contributions with masked UTRs
+- `GET /api/weddings/:weddingId/contributions?status=&sort=` — Couple: filterable/sortable private contribution ledger
+- `POST /api/weddings/:weddingId/contributions/:contributionId/confirm` — Couple: atomic transactional confirmation updating Dream Fund totals once
+- `POST /api/weddings/:weddingId/contributions/:contributionId/reject` — Couple: reject contribution with optional reason
+- `GET /api/weddings/:weddingId/dashboard` — Couple: unified analytics and real timestamped activity feed
+- `GET /api/weddings/:weddingId/reports/wedding-summary` — Couple-only confidential 5-section PDF report
+- `GET /api/weddings/:weddingId/reports/guest-summary` — Privacy-safe PDF summary for joined guests & couple
 
 ### Phase 3 Conflict Check Endpoint Details
 
@@ -161,10 +191,23 @@ WedWish is a mobile-first Indian wedding gifting platform built with React, Type
 - `weddings/{weddingId}` — Master wedding space (`memberIds`, `settings.hideReservedGifts`).
 - `weddings/{weddingId}/guests/{anonymousUid}` — Guest registrations keyed by `anonymousUid`.
 - `weddings/{weddingId}/gifts/{giftId}` — Couple wishlist gifts (`status`, `visibility`, `category`, `estimatedPrice`, etc.).
-- `weddings/{weddingId}/suggestions/{suggestionId}` — Guest-submitted gift suggestions (`PENDING` / `APPROVED` / `REJECTED`, `convertedGiftId`, plus optional `aiConflictLevel`, `aiMatchingGift`, `aiWarningAccepted`, `aiCheckedAt`).
-- `reservations/{reservationId}` — Private top-level collection (client read/write denied in `firestore.rules`; managed exclusively via transactional Admin SDK endpoints; supports optional AI metadata fields).
+- `weddings/{weddingId}/suggestions/{suggestionId}` — Guest-submitted gift suggestions (`PENDING` / `APPROVED` / `REJECTED`, `convertedGiftId`, plus optional AI metadata).
+- `weddings/{weddingId}/dreamFunds/{fundId}` — Couple Dream Funds (`title`, `category`, `goalAmount`, `status`, authoritative `confirmedTotal`, `confirmedCount`; client write strictly denied in `firestore.rules`).
+- `weddings/{weddingId}/contributions/{contributionId}` — Private Shagun contribution records (`amount`, `blessing`, `paymentReference`, `transactionReference`, `transactionReferenceNormalized`, `status`, confirmation/rejection audit fields; all direct client read/write strictly denied in `firestore.rules`).
+- `reservations/{reservationId}` — Private top-level collection (client read/write denied in `firestore.rules`; managed exclusively via transactional Admin SDK endpoints).
 - `weddingDirectory/{lookupKey}` — Non-sensitive public lookup entries for wedding code/ID search.
 - `partnerInvitations/{token}` — Single-use, 7-day expiring partner invitations.
+
+---
+
+## Real-Device UPI Testing Checklist
+
+1. Configure your real receiving **UPI ID** (e.g., `yourname@okhdfcbank`) and **Payee Name** in **Dashboard → Settings**.
+2. Create an active Dream Fund in **Dashboard → Dream Funds**.
+3. Open the Guest Join URL on a mobile phone, enter a guest name, open **Send Shagun**, select the fund, and choose ₹1 (or ₹101) to test.
+4. Test both **Pay with UPI App** (`upi://pay?...`) and **Scan UPI QR Code** (some UPI apps restrict intent links for personal non-merchant UPI IDs; scanning the QR code or copying the UPI ID works across all apps).
+5. After paying in your UPI app, copy the 12-digit UTR / UPI Transaction Reference from the receipt and submit it in WedWish — verify status stays **Pending Verification**.
+6. In **Dashboard → Shagun Management**, confirm receipt in your bank/UPI app and click **Confirm Payment** — verify Dream Fund progress updates immediately.
 
 ---
 
@@ -176,17 +219,17 @@ WedWish is a mobile-first Indian wedding gifting platform built with React, Type
    ```
 
 2. **Configure environment variables**
-   Copy `.env.example` to `.env` and populate `APP_URL`, `VITE_FIREBASE_*`, and server-only `GEMINI_API_KEY`.
+   Copy `.env.example` to `.env` and populate `APP_URL`, `VITE_FIREBASE_*`, server-only `GEMINI_API_KEY`, and optional `SHAGUN_MAX_AMOUNT_INR` (default `500000`).
 
 3. **Firebase Console & IAM Setup**
    - Enable **Google** and **Anonymous** providers under **Authentication → Sign-in method**.
-   - Deploy Firestore Security Rules (`firestore.rules`) and composite indexes (`firestore.indexes.json`) to your Firebase project:
+   - Deploy updated Firestore Security Rules (`firestore.rules`) and composite indexes (`firestore.indexes.json`) to your Firebase project:
      ```bash
      firebase deploy --only firestore:rules,firestore:indexes
      ```
-   - Grant **Cloud Datastore User (`roles/datastore.user`)** in GCP IAM on your Firebase project to the server runtime service account so the Firebase Admin SDK can execute transactional reservation writes using Application Default Credentials.
+   - Grant **Cloud Datastore User (`roles/datastore.user`)** in GCP IAM on your Firebase project to the server runtime service account so the Firebase Admin SDK can execute transactional reservation and Shagun confirmation writes using Application Default Credentials.
 
-4. **Run all automated Phase 2 & Phase 3 tests (30 tests total)**
+4. **Run all automated Phase 2, Phase 3 & Phase 4 tests**
    ```bash
    npm test
    ```
@@ -202,3 +245,4 @@ WedWish is a mobile-first Indian wedding gifting platform built with React, Type
    npm run dev
    npm run build && NODE_ENV=production npm start
    ```
+

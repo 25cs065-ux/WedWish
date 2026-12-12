@@ -94,7 +94,12 @@
           "type": "string",
           "maxLength": 100,
           "pattern": "^(|[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z]{2,32})$",
-          "description": "Optional Indian UPI ID for future gifting phases."
+          "description": "Indian UPI ID used for receiving Shagun contributions."
+        },
+        "receivingName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional receiving payee display name shown on UPI payment links and QR codes."
         },
         "createdBy": {
           "type": "string",
@@ -663,6 +668,197 @@
         "status",
         "createdAt"
       ]
+    },
+    "DreamFund": {
+      "title": "DreamFund",
+      "description": "Couple-created wedding financial goal storing authoritative confirmed Shagun totals and counts.",
+      "type": "object",
+      "properties": {
+        "fundId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique Dream Fund document ID."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Parent wedding ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Dream Fund title (e.g., Dream Honeymoon)."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Short description of the wedding goal."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Dream Honeymoon",
+            "First Home Fund",
+            "Home Appliances",
+            "Dream Vacation",
+            "Future Savings",
+            "Wedding Celebration",
+            "Custom Goal"
+          ],
+          "description": "Dream Fund category."
+        },
+        "goalAmount": {
+          "type": "number",
+          "description": "Target goal amount in INR."
+        },
+        "coverImageUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional HTTP(S) cover image URL."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "PAUSED", "CLOSED"],
+          "description": "Contribution acceptance lifecycle status."
+        },
+        "confirmedTotal": {
+          "type": "number",
+          "description": "Authoritative sum of CONFIRMED contributions in INR (server-maintained only)."
+        },
+        "confirmedCount": {
+          "type": "number",
+          "description": "Authoritative count of CONFIRMED contributions (server-maintained only)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "fundId",
+        "weddingId",
+        "title",
+        "description",
+        "category",
+        "goalAmount",
+        "coverImageUrl",
+        "status",
+        "confirmedTotal",
+        "confirmedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Contribution": {
+      "title": "Contribution",
+      "description": "Private Shagun contribution record managed strictly via authenticated backend Firebase Admin SDK transactions.",
+      "type": "object",
+      "properties": {
+        "contributionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique contribution document ID."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Parent wedding ID."
+        },
+        "fundId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target Dream Fund ID."
+        },
+        "guestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the contributing guest."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Monetary contribution amount in INR (up to 2 decimal places)."
+        },
+        "blessing": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional private wedding blessing from the guest."
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Server-generated unique UPI payment intent reference (tr)."
+        },
+        "transactionReference": {
+          "type": "string",
+          "maxLength": 35,
+          "description": "Guest-submitted UPI UTR / transaction reference number (nullable until submitted)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CONFIRMED", "REJECTED"],
+          "description": "Manual couple verification status."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when contribution was submitted."
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when confirmed by a couple member."
+        },
+        "confirmedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the confirming couple member."
+        },
+        "rejectedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when rejected by a couple member."
+        },
+        "rejectedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the rejecting couple member."
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional reason provided by the couple on rejection."
+        }
+      },
+      "required": [
+        "contributionId",
+        "weddingId",
+        "fundId",
+        "guestId",
+        "amount",
+        "blessing",
+        "paymentReference",
+        "status",
+        "submittedAt"
+      ]
     }
   },
   "firestore": {
@@ -685,6 +881,14 @@
     "/weddings/{weddingId}/suggestions/{suggestionId}": {
       "schema": { "$ref": "#/entities/GiftSuggestion" },
       "description": "Guest-submitted gift suggestions pending couple approval or rejection."
+    },
+    "/weddings/{weddingId}/dreamFunds/{fundId}": {
+      "schema": { "$ref": "#/entities/DreamFund" },
+      "description": "Wedding Dream Funds with authoritative confirmed Shagun aggregates."
+    },
+    "/weddings/{weddingId}/contributions/{contributionId}": {
+      "schema": { "$ref": "#/entities/Contribution" },
+      "description": "Private Shagun contribution records managed exclusively via Firebase Admin SDK."
     },
     "/reservations/{reservationId}": {
       "schema": { "$ref": "#/entities/Reservation" },

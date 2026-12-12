@@ -150,6 +150,7 @@ service cloud.firestore {
           'weddingDate',
           'invitationCode',
           'upiId',
+          'receivingName',
           'createdBy',
           'partnerUid',
           'memberIds',
@@ -167,6 +168,7 @@ service cloud.firestore {
         && data.weddingDate is string && data.weddingDate.size() == 10 && data.weddingDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.invitationCode is string && data.invitationCode.size() >= 4 && data.invitationCode.size() <= 48 && data.invitationCode.matches('^[A-Z0-9\\-]+$')
         && data.upiId is string && data.upiId.size() <= 100 && data.upiId.matches('^(|[a-zA-Z0-9.\\-_]{2,64}@[a-zA-Z]{2,32})$')
+        && (!('receivingName' in data) || (data.receivingName is string && data.receivingName.size() <= 120))
         && isValidId(data.createdBy)
         && data.partnerUid is string && data.partnerUid.size() <= 128 && data.partnerUid.matches('^[a-zA-Z0-9_\\-]*$')
         && (data.partnerUid == '' || (isValidId(data.partnerUid) && data.partnerUid != data.createdBy))
@@ -452,12 +454,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && isRecentServerTime(incoming().updatedAt)
         && (
-          // Action: Couple member updates optional UPI ID
+          // Action: Couple member updates receiving UPI ID and/or receiving name
           (
             (existing().createdBy == request.auth.uid || existing().partnerUid == request.auth.uid)
             && incoming().partnerUid == existing().partnerUid
             && incoming().memberIds == existing().memberIds
-            && incoming().diff(existing()).affectedKeys().hasOnly(['upiId', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['upiId', 'receivingName', 'updatedAt'])
           )
           ||
           // Action: Couple member updates wedding settings (e.g. hideReservedGifts)
@@ -677,6 +679,39 @@ service cloud.firestore {
           );
 
         allow delete: if false;
+      }
+
+      // =======================================================================
+      // Subcollection: /weddings/{weddingId}/dreamFunds/{fundId} (Phase 4)
+      // =======================================================================
+      match /dreamFunds/{fundId} {
+        // Couple members and joined guests can read safe Dream Fund metadata and confirmed totals.
+        // Direct client writes are denied so authoritative confirmedTotal/confirmedCount
+        // and lifecycle validations are strictly managed by Firebase Admin SDK endpoints.
+        allow get: if isValidWeddingId(weddingId)
+          && isValidId(fundId)
+          && (
+            isWeddingMember(weddingId)
+            || isJoinedGuest(weddingId)
+          );
+
+        allow list: if isValidWeddingId(weddingId)
+          && (
+            isWeddingMember(weddingId)
+            || isJoinedGuest(weddingId)
+          );
+
+        allow write: if false;
+      }
+
+      // =======================================================================
+      // Subcollection: /weddings/{weddingId}/contributions/{contributionId} (PRIVATE)
+      // =======================================================================
+      match /contributions/{contributionId} {
+        // Strictly deny ALL direct client reads and writes.
+        // Private UTRs, blessings, and financial confirmation state transitions are
+        // exclusively mediated through authenticated backend Firebase Admin SDK transactions.
+        allow read, write: if false;
       }
     }
 
