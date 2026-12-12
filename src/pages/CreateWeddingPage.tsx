@@ -11,8 +11,14 @@ import {
 import { formatWeddingDate, type Wedding } from '../types/wedwish';
 
 export function CreateWeddingPage() {
-  const { user, userProfile, refreshProfile } = useAuth();
+  const { user, userProfile, isDemoCouple, refreshProfile } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (isDemoCouple) {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [isDemoCouple, navigate]);
 
   const [partner1Name, setPartner1Name] = useState('');
   const [partner2Name, setPartner2Name] = useState('');

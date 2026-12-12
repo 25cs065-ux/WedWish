@@ -1,24 +1,27 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Eye,
+  CheckSquare,
+  Clock,
   HeartHandshake,
+  HelpCircle,
   RefreshCw,
   ShieldCheck,
-  X,
-  XCircle,
+  Square,
 } from 'lucide-react';
-import { confirmCoupleContribution, rejectCoupleContribution } from '../../lib/api';
 import {
-  VALIDATION_RULES,
+  bulkConfirmCoupleContributions,
+  confirmCoupleContribution,
+  markContributionRecheck,
+} from '../../lib/api';
+import {
+  CONTRIBUTION_STATUS_LABELS,
   formatInrPrice,
   formatIsoDateTime,
-  type ContributionStatus,
   type CoupleContributionView,
 } from '../../types/wedwish';
 
-type StatusFilter = 'ALL' | ContributionStatus;
 type SortOption = 'newest' | 'oldest' | 'highest' | 'lowest';
 
 interface ShagunManagementTabProps {
@@ -28,117 +31,188 @@ interface ShagunManagementTabProps {
   onRefresh: () => Promise<void>;
 }
 
+function sortContributions(
+  list: CoupleContributionView[],
+  sortBy: SortOption,
+): CoupleContributionView[] {
+  const copy = [...list];
+  copy.sort((a, b) => {
+    const timeA = a.submittedAt ? Date.parse(a.submittedAt) : 0;
+    const timeB = b.submittedAt ? Date.parse(b.submittedAt) : 0;
+    if (sortBy === 'oldest') return timeA - timeB;
+    if (sortBy === 'highest') return b.amount - a.amount;
+    if (sortBy === 'lowest') return a.amount - b.amount;
+    return timeB - timeA;
+  });
+  return copy;
+}
+
 export function ShagunManagementTab({
   weddingId,
   contributions,
   loading,
   onRefresh,
 }: ShagunManagementTabProps) {
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
-
-  const [detailTarget, setDetailTarget] = useState<CoupleContributionView | null>(null);
-  const [confirmTarget, setConfirmTarget] = useState<CoupleContributionView | null>(null);
-  const [rejectTarget, setRejectTarget] = useState<CoupleContributionView | null>(null);
-  const [rejectionReason, setRejectionReason] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const counts = useMemo(() => {
-    let pending = 0;
-    let confirmed = 0;
-    let rejected = 0;
-    for (const c of contributions) {
-      if (c.status === 'PENDING') pending += 1;
-      else if (c.status === 'CONFIRMED') confirmed += 1;
-      else if (c.status === 'REJECTED') rejected += 1;
+  const awaitingList = useMemo(
+    () =>
+      sortContributions(
+        contributions.filter((c) => c.status === 'AWAITING_PAYMENT_CHECK'),
+        sortBy,
+      ),
+    [contributions, sortBy],
+  );
+
+  const recheckList = useMemo(
+    () =>
+      sortContributions(
+        contributions.filter((c) => c.status === 'PLEASE_RECHECK'),
+        sortBy,
+      ),
+    [contributions, sortBy],
+  );
+
+  const confirmedList = useMemo(
+    () =>
+      sortContributions(
+        contributions.filter((c) => c.status === 'RECEIVED_WITH_LOVE'),
+        sortBy,
+      ),
+    [contributions, sortBy],
+  );
+
+  // Keep selectedIds synced with currently awaiting contributions
+  useEffect(() => {
+    const validSet = new Set(awaitingList.map((c) => c.contributionId));
+    setSelectedIds((prev) => prev.filter((id) => validSet.has(id)));
+  }, [awaitingList]);
+
+  const summary = useMemo(() => {
+    const confirmedAmount = confirmedList.reduce((sum, c) => sum + c.amount, 0);
+    const awaitingAmount = awaitingList.reduce((sum, c) => sum + c.amount, 0);
+    return {
+      confirmedAmount: Math.round(confirmedAmount * 100) / 100,
+      confirmedCount: confirmedList.length,
+      awaitingAmount: Math.round(awaitingAmount * 100) / 100,
+      awaitingCount: awaitingList.length,
+      recheckCount: recheckList.length,
+    };
+  }, [confirmedList, awaitingList, recheckList]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allAwaitingSelected =
+    awaitingList.length > 0 && selectedIds.length === awaitingList.length;
+
+  const selectedTotalAmount = useMemo(
+    () =>
+      Math.round(
+        awaitingList
+          .filter((c) => selectedSet.has(c.contributionId))
+          .reduce((sum, c) => sum + c.amount, 0) * 100,
+      ) / 100,
+    [awaitingList, selectedSet],
+  );
+
+  const toggleSelection = (contributionId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(contributionId)
+        ? prev.filter((id) => id !== contributionId)
+        : [...prev, contributionId],
+    );
+  };
+
+  const toggleSelectAllAwaiting = () => {
+    if (allAwaitingSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(awaitingList.map((c) => c.contributionId));
     }
-    return { all: contributions.length, pending, confirmed, rejected };
-  }, [contributions]);
+  };
 
-  const filteredAndSorted = useMemo(() => {
-    const list =
-      statusFilter === 'ALL'
-        ? [...contributions]
-        : contributions.filter((c) => c.status === statusFilter);
-
-    list.sort((a, b) => {
-      const timeA = a.submittedAt ? Date.parse(a.submittedAt) : 0;
-      const timeB = b.submittedAt ? Date.parse(b.submittedAt) : 0;
-      if (sortBy === 'oldest') return timeA - timeB;
-      if (sortBy === 'highest') return b.amount - a.amount;
-      if (sortBy === 'lowest') return a.amount - b.amount;
-      return timeB - timeA;
-    });
-    return list;
-  }, [contributions, statusFilter, sortBy]);
-
-  const handleConfirmPayment = async () => {
-    if (!confirmTarget || busyId) return;
-    setBusyId(confirmTarget.contributionId);
+  const handlePaymentReceived = async (item: CoupleContributionView) => {
+    if (busyId || bulkBusy) return;
+    setBusyId(item.contributionId);
     setError(null);
     setNotice(null);
     try {
-      const res = await confirmCoupleContribution(weddingId, confirmTarget.contributionId);
+      const res = await confirmCoupleContribution(weddingId, item.contributionId);
       setNotice(
-        `Confirmed ${formatInrPrice(res.contribution.amount)} from ${res.contribution.guestName} towards ${res.fund.title}.`,
+        `Confirmed ${formatInrPrice(res.contribution.amount)} from ${res.contribution.guestName} towards ${res.fund.title} as "${CONTRIBUTION_STATUS_LABELS.RECEIVED_WITH_LOVE}".`,
       );
-      setConfirmTarget(null);
-      setDetailTarget(null);
+      setSelectedIds((prev) => prev.filter((id) => id !== item.contributionId));
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to confirm contribution.');
+      setError(err instanceof Error ? err.message : 'Unable to confirm payment.');
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleRejectPayment = async () => {
-    if (!rejectTarget || busyId) return;
-    setBusyId(rejectTarget.contributionId);
+  const handleCantFindPayment = async (item: CoupleContributionView) => {
+    if (busyId || bulkBusy) return;
+    setBusyId(item.contributionId);
     setError(null);
     setNotice(null);
     try {
-      const rejected = await rejectCoupleContribution(
-        weddingId,
-        rejectTarget.contributionId,
-        rejectionReason.trim(),
-      );
+      const updated = await markContributionRecheck(weddingId, item.contributionId);
       setNotice(
-        `Marked contribution from ${rejected.guestName} (${formatInrPrice(rejected.amount)}) as Rejected.`,
+        `Marked ${formatInrPrice(updated.amount)} from ${updated.guestName} as "${CONTRIBUTION_STATUS_LABELS.PLEASE_RECHECK}". The guest can now check and resend their transaction reference.`,
       );
-      setRejectTarget(null);
-      setDetailTarget(null);
-      setRejectionReason('');
+      setSelectedIds((prev) => prev.filter((id) => id !== item.contributionId));
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reject contribution.');
+      setError(err instanceof Error ? err.message : 'Unable to update contribution status.');
     } finally {
       setBusyId(null);
     }
   };
 
-  const statusMeta = (status: ContributionStatus) => {
-    if (status === 'CONFIRMED') {
-      return { label: 'Confirmed', className: 'text-[#2F6B48]' };
+  const handleConfirmSelectedBulk = async () => {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await bulkConfirmCoupleContributions(weddingId, selectedIds);
+      const parts: string[] = [];
+      if (result.confirmedCount > 0) {
+        parts.push(
+          `Confirmed ${result.confirmedCount} ${result.confirmedCount === 1 ? 'payment' : 'payments'} as "${CONTRIBUTION_STATUS_LABELS.RECEIVED_WITH_LOVE}".`,
+        );
+      }
+      if (result.skippedIds.length > 0) {
+        parts.push(`${result.skippedIds.length} already updated or skipped.`);
+      }
+      if (result.failedIds.length > 0) {
+        setError(
+          `${result.failedIds.length} ${result.failedIds.length === 1 ? 'payment' : 'payments'} could not be confirmed: ${result.errors.map((e) => e.message).join('; ')}`,
+        );
+      }
+      if (parts.length > 0) {
+        setNotice(parts.join(' '));
+      }
+      setBulkModalOpen(false);
+      setSelectedIds([]);
+      await onRefresh();
+    } catch (err) {
+      setBulkModalOpen(false);
+      setError(err instanceof Error ? err.message : 'Unable to complete bulk confirmation.');
+    } finally {
+      setBulkBusy(false);
     }
-    if (status === 'REJECTED') {
-      return { label: 'Rejected', className: 'text-[#8F2D2D]' };
-    }
-    return { label: 'Pending Verification', className: 'text-[#8C6226]' };
   };
-
-  const filterButtons: Array<{ id: StatusFilter; label: string; count: number }> = [
-    { id: 'ALL', label: 'All', count: counts.all },
-    { id: 'PENDING', label: 'Pending', count: counts.pending },
-    { id: 'CONFIRMED', label: 'Confirmed', count: counts.confirmed },
-    { id: 'REJECTED', label: 'Rejected', count: counts.rejected },
-  ];
 
   return (
     <div className="space-y-6">
+      {/* Header + Fund Summary */}
       <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-6 border-b border-[#ECE3D8]">
           <div>
@@ -146,53 +220,12 @@ export function ShagunManagementTab({
               Shagun Management
             </h2>
             <p className="mt-1 text-sm text-[#5E544E] max-w-2xl">
-              Verify each guest&apos;s UPI payment in your bank or UPI app before confirming. Only
-              confirmed contributions are added to your Dream Fund progress.
+              Verify UPI payments in your bank or UPI app before confirming. Only confirmed payments
+              (&ldquo;Received with love&rdquo;) are added to your Dream Fund totals and Chandlo
+              Book.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void onRefresh()}
-            disabled={loading}
-            className="min-h-[44px] px-4 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-2 whitespace-nowrap self-start cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-
-        {/* Filters & Sorting */}
-        <div className="mt-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter Shagun contributions">
-            {filterButtons.map((btn) => {
-              const active = statusFilter === btn.id;
-              return (
-                <button
-                  key={btn.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setStatusFilter(btn.id)}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs sm:text-sm font-medium transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
-                    active
-                      ? 'bg-[#221E1C] text-[#FAF7F2]'
-                      : 'bg-[#FAF7F2] border border-[#E2D7CA] text-[#5E544E] hover:text-[#221E1C]'
-                  }`}
-                >
-                  <span>{btn.label}</span>
-                  <span
-                    className={`text-xs tabular-nums ${
-                      active ? 'text-[#D9C7B0]' : 'text-[#8C7E75]'
-                    }`}
-                  >
-                    ({btn.count})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2 self-start md:self-auto">
+          <div className="flex items-center gap-2.5 self-start shrink-0">
             <label htmlFor="shagun-sort" className="text-xs text-[#7A6E66] whitespace-nowrap">
               Sort by
             </label>
@@ -200,13 +233,56 @@ export function ShagunManagementTab({
               id="shagun-sort"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="min-h-[40px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-xs sm:text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
+              className="min-h-[42px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-xs sm:text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
             >
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
               <option value="highest">Highest amount</option>
               <option value="lowest">Lowest amount</option>
             </select>
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              disabled={loading}
+              aria-label="Refresh Shagun contributions"
+              className="min-h-[42px] min-w-[42px] rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Fund Summary */}
+        <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="p-4 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6]">
+            <p className="text-xs font-medium text-[#2F6B48]">Confirmed (Received with love)</p>
+            <p className="mt-1 text-2xl font-semibold text-[#221E1C] tabular-nums">
+              {formatInrPrice(summary.confirmedAmount)}
+            </p>
+            <p className="mt-0.5 text-xs text-[#2F6B48] tabular-nums">
+              {summary.confirmedCount}{' '}
+              {summary.confirmedCount === 1 ? 'contribution' : 'contributions'} counted in funds
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-[#FBF4E7] border border-[#E6D4B5]">
+            <p className="text-xs font-medium text-[#8C6226]">Awaiting check</p>
+            <p className="mt-1 text-2xl font-semibold text-[#221E1C] tabular-nums">
+              {formatInrPrice(summary.awaitingAmount)}
+            </p>
+            <p className="mt-0.5 text-xs text-[#8C6226] tabular-nums">
+              {summary.awaitingCount} ready for your review
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3]">
+            <p className="text-xs font-medium text-[#6E635C]">Please recheck</p>
+            <p className="mt-1 text-2xl font-semibold text-[#221E1C] tabular-nums">
+              {summary.recheckCount}
+            </p>
+            <p className="mt-0.5 text-xs text-[#6E635C]">
+              Waiting for guest to verify &amp; resend UTR
+            </p>
           </div>
         </div>
 
@@ -226,416 +302,355 @@ export function ShagunManagementTab({
             <span>{error}</span>
           </div>
         )}
+      </section>
 
-        {/* Empty State */}
-        {filteredAndSorted.length === 0 ? (
-          <div className="mt-8 py-12 text-center px-4 border-t border-[#ECE3D8]">
-            <HeartHandshake className="w-8 h-8 text-[#B69B74] mx-auto mb-3" />
-            <p className="text-base font-medium text-[#221E1C]">
-              {contributions.length === 0
-                ? 'No Shagun contributions recorded yet'
-                : 'No contributions match this filter'}
+      {/* SECTION 1: Awaiting check */}
+      <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ECE3D8]">
+          <div className="flex items-center gap-2.5">
+            <Clock className="w-5 h-5 text-[#8C6226]" />
+            <div>
+              <h3 className="font-display text-2xl font-semibold text-[#221E1C]">
+                Awaiting check ({awaitingList.length})
+              </h3>
+              <p className="text-xs text-[#6E635C]">
+                Select multiple payments to confirm together, or verify each contribution below.
+              </p>
+            </div>
+          </div>
+
+          {awaitingList.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={toggleSelectAllAwaiting}
+                className="min-h-[40px] px-3.5 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-xs font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {allAwaitingSelected ? (
+                  <CheckSquare className="w-4 h-4 text-[#2F6B48]" />
+                ) : (
+                  <Square className="w-4 h-4 text-[#7A6E66]" />
+                )}
+                <span>{allAwaitingSelected ? 'Clear selection' : 'Select all awaiting'}</span>
+              </button>
+
+              {selectedIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(true)}
+                  disabled={bulkBusy}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#2F6B48] text-[#FFFDFA] text-xs sm:text-sm font-medium hover:bg-[#245639] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Confirm selected payments ({selectedIds.length})</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {awaitingList.length === 0 ? (
+          <div className="py-10 text-center px-4">
+            <HeartHandshake className="w-7 h-7 text-[#B69B74] mx-auto mb-2.5" />
+            <p className="text-sm font-medium text-[#221E1C]">All caught up!</p>
+            <p className="mt-1 text-xs text-[#6E635C]">
+              There are no Shagun contributions currently awaiting payment check.
             </p>
-            <p className="mt-1.5 text-sm text-[#6E635C] max-w-md mx-auto">
-              When guests send Shagun via UPI and submit their transaction reference (UTR), each
-              record will appear here for your verification.
+          </div>
+        ) : (
+          <div className="mt-5 space-y-3">
+            {awaitingList.map((c) => {
+              const isSelected = selectedSet.has(c.contributionId);
+              const isBusy = busyId === c.contributionId;
+              return (
+                <article
+                  key={c.contributionId}
+                  className={`p-4 sm:p-5 rounded-2xl border transition-colors ${
+                    isSelected
+                      ? 'bg-[#F4FAF6] border-[#A7D3B6]'
+                      : 'bg-[#FAF7F2] border-[#E6DDD3]'
+                  }`}
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleSelection(c.contributionId)}
+                        aria-label={`Select payment from ${c.guestName}`}
+                        aria-pressed={isSelected}
+                        className="mt-0.5 p-1 rounded text-[#221E1C] hover:bg-[#EFE7DD] cursor-pointer shrink-0"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-5 h-5 text-[#2F6B48]" />
+                        ) : (
+                          <Square className="w-5 h-5 text-[#8C7E75]" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <p className="text-base font-semibold text-[#221E1C]">{c.guestName}</p>
+                          <span className="text-base font-semibold text-[#221E1C] tabular-nums">
+                            {formatInrPrice(c.amount)}
+                          </span>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md border bg-[#FBF4E7] text-[#8C6226] border-[#E6D4B5] text-xs font-medium">
+                            {CONTRIBUTION_STATUS_LABELS.AWAITING_PAYMENT_CHECK}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-[#5E544E]">
+                          {c.fundTitle}
+                          {c.occasion ? ` · ${c.occasion}` : ''}
+                          {c.village ? ` · ${c.village}` : ''}
+                          {' · '}
+                          <span className="tabular-nums">{formatIsoDateTime(c.submittedAt)}</span>
+                        </p>
+
+                        <p className="text-xs text-[#5E544E]">
+                          UPI Transaction Ref:{' '}
+                          {c.transactionReference ? (
+                            <span className="font-mono-code font-medium text-[#221E1C]">
+                              {c.transactionReference}
+                            </span>
+                          ) : (
+                            <span className="text-[#8C6226]">Not entered yet</span>
+                          )}
+                        </p>
+
+                        {c.blessing && (
+                          <p className="text-xs text-[#5E544E] italic">&ldquo;{c.blessing}&rdquo;</p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Strictly TWO actions for each awaiting contribution */}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 pl-8 lg:pl-0">
+                      <button
+                        type="button"
+                        disabled={isBusy || bulkBusy}
+                        onClick={() => void handlePaymentReceived(c)}
+                        className="min-h-[40px] px-4 rounded-xl bg-[#2F6B48] text-[#FFFDFA] text-xs font-medium hover:bg-[#245639] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{isBusy ? 'Updating…' : 'Payment received'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy || bulkBusy}
+                        onClick={() => void handleCantFindPayment(c)}
+                        className="min-h-[40px] px-4 rounded-xl border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#5E544E] hover:bg-[#F2EAE0] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5 text-[#8C6226]" />
+                        <span>Can&apos;t find this payment</span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Sub-list for Please recheck items */}
+        {recheckList.length > 0 && (
+          <div className="mt-7 pt-6 border-t border-[#ECE3D8]">
+            <h4 className="text-sm font-semibold text-[#5E544E]">
+              Please recheck ({recheckList.length})
+            </h4>
+            <p className="mt-0.5 text-xs text-[#7A6E66]">
+              These guests were notified to double-check their UPI transaction reference. Once they
+              resend it, the payment returns automatically to Awaiting check.
+            </p>
+
+            <div className="mt-3 space-y-2.5">
+              {recheckList.map((c) => (
+                <div
+                  key={c.contributionId}
+                  className="p-3.5 rounded-xl bg-[#FAF7F2]/70 border border-[#E6DDD3] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-[#221E1C]">
+                      {c.guestName} · {formatInrPrice(c.amount)} · {c.fundTitle}
+                    </p>
+                    <p className="text-[#6E635C]">
+                      Last UTR:{' '}
+                      <span className="font-mono-code text-[#221E1C]">
+                        {c.transactionReference || 'Not provided'}
+                      </span>
+                      {c.recheckRequestedAt && (
+                        <> · Requested {formatIsoDateTime(c.recheckRequestedAt)}</>
+                      )}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border bg-[#F5EFE7] text-[#7A5E35] border-[#DFCDB5] font-medium self-start sm:self-auto">
+                    {CONTRIBUTION_STATUS_LABELS.PLEASE_RECHECK}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* SECTION 2: Confirmed */}
+      <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
+        <div className="flex items-center gap-2.5 pb-5 border-b border-[#ECE3D8]">
+          <CheckCircle2 className="w-5 h-5 text-[#2F6B48]" />
+          <div>
+            <h3 className="font-display text-2xl font-semibold text-[#221E1C]">
+              Confirmed ({confirmedList.length})
+            </h3>
+            <p className="text-xs text-[#6E635C]">
+              Verified Shagun contributions counted towards Dream Funds and your read-only Chandlo
+              Book.
+            </p>
+          </div>
+        </div>
+
+        {confirmedList.length === 0 ? (
+          <div className="py-10 text-center px-4">
+            <p className="text-sm font-medium text-[#221E1C]">No confirmed payments yet</p>
+            <p className="mt-1 text-xs text-[#6E635C]">
+              Confirmed payments will appear here once you click &ldquo;Payment received&rdquo;.
             </p>
           </div>
         ) : (
           <>
             {/* Desktop Table */}
-            <div className="mt-6 hidden lg:block overflow-x-auto border-t border-[#ECE3D8]">
+            <div className="mt-5 hidden lg:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#ECE3D8] text-xs font-medium text-[#7A6E66]">
-                    <th className="py-3.5 pr-4">Guest &amp; Blessing</th>
-                    <th className="py-3.5 px-4">Dream Fund</th>
-                    <th className="py-3.5 px-4 text-right">Amount</th>
-                    <th className="py-3.5 px-4">UPI Reference / UTR</th>
-                    <th className="py-3.5 px-4">Submitted</th>
-                    <th className="py-3.5 px-4">Status</th>
-                    <th className="py-3.5 pl-4 text-right">Actions</th>
+                    <th className="py-3 pr-4">Guest &amp; Blessing</th>
+                    <th className="py-3 px-4">Dream Fund &amp; Occasion</th>
+                    <th className="py-3 px-4">Village / City</th>
+                    <th className="py-3 px-4">UPI Reference</th>
+                    <th className="py-3 px-4">Confirmed</th>
+                    <th className="py-3 pl-4 text-right">Amount</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFE7DD] text-sm">
-                  {filteredAndSorted.map((c) => {
-                    const meta = statusMeta(c.status);
-                    const isBusy = busyId === c.contributionId;
-                    return (
-                      <tr key={c.contributionId} className="hover:bg-[#FAF7F2]/70 align-top">
-                        <td className="py-4 pr-4 max-w-[230px]">
-                          <p className="font-medium text-[#221E1C]">{c.guestName}</p>
-                          {c.blessing ? (
-                            <p className="mt-0.5 text-xs text-[#6E635C] line-clamp-2">
-                              &ldquo;{c.blessing}&rdquo;
-                            </p>
-                          ) : (
-                            <p className="mt-0.5 text-xs text-[#9C8F86]">No blessing note</p>
-                          )}
-                        </td>
-                        <td className="py-4 px-4">
-                          <p className="text-[#221E1C] font-medium">{c.fundTitle}</p>
-                          <p className="text-xs text-[#7A6E66]">{c.fundCategory}</p>
-                        </td>
-                        <td className="py-4 px-4 text-right font-semibold text-[#221E1C] tabular-nums whitespace-nowrap">
-                          {formatInrPrice(c.amount)}
-                        </td>
-                        <td className="py-4 px-4">
-                          {c.transactionReference ? (
-                            <span className="font-mono-code text-xs text-[#221E1C]">
-                              {c.transactionReference}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-[#8C6226]">Awaiting UTR</span>
-                          )}
-                        </td>
-                        <td className="py-4 px-4 text-xs text-[#6E635C] whitespace-nowrap tabular-nums">
-                          {formatIsoDateTime(c.submittedAt)}
-                        </td>
-                        <td className="py-4 px-4 whitespace-nowrap">
-                          <span className={`text-xs font-semibold ${meta.className}`}>
-                            {meta.label}
-                          </span>
-                        </td>
-                        <td className="py-4 pl-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setDetailTarget(c)}
-                              className="min-h-[34px] px-2.5 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Details</span>
-                            </button>
-                            {c.status === 'PENDING' && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => setConfirmTarget(c)}
-                                  className="min-h-[34px] px-2.5 rounded-lg bg-[#2F6B48] text-[#FFFDFA] text-xs font-medium hover:bg-[#245639] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>Confirm</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setRejectionReason('');
-                                    setRejectTarget(c);
-                                  }}
-                                  className="min-h-[34px] px-2.5 rounded-lg border border-[#EBCACA] bg-[#FDF2F2] text-xs font-medium text-[#8F2D2D] hover:bg-[#F9E5E5] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                >
-                                  <XCircle className="w-3.5 h-3.5" />
-                                  <span>Reject</span>
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {confirmedList.map((c) => (
+                    <tr key={c.contributionId} className="align-top">
+                      <td className="py-3.5 pr-4 max-w-[240px]">
+                        <p className="font-medium text-[#221E1C]">{c.guestName}</p>
+                        {c.blessing && (
+                          <p className="mt-0.5 text-xs text-[#6E635C] italic line-clamp-2">
+                            &ldquo;{c.blessing}&rdquo;
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <p className="text-[#221E1C] font-medium">{c.fundTitle}</p>
+                        <p className="text-xs text-[#7A6E66]">{c.occasion || 'Wedding'}</p>
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-[#5E544E]">{c.village || '—'}</td>
+                      <td className="py-3.5 px-4 font-mono-code text-xs text-[#221E1C]">
+                        {c.transactionReference || '—'}
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-[#2F6B48] whitespace-nowrap tabular-nums">
+                        {formatIsoDateTime(c.confirmedAt || c.submittedAt)}
+                      </td>
+                      <td className="py-3.5 pl-4 text-right font-semibold text-[#2F6B48] tabular-nums whitespace-nowrap">
+                        {formatInrPrice(c.amount)}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
 
-            {/* Mobile Card List */}
-            <div className="mt-6 space-y-3 lg:hidden">
-              {filteredAndSorted.map((c) => {
-                const meta = statusMeta(c.status);
-                const isBusy = busyId === c.contributionId;
-                return (
-                  <article
-                    key={c.contributionId}
-                    className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD3] space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-[#221E1C]">{c.guestName}</p>
-                        <p className="text-xs text-[#6E635C]">{c.fundTitle}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-base font-semibold text-[#221E1C] tabular-nums">
-                          {formatInrPrice(c.amount)}
-                        </p>
-                        <p className={`text-xs font-semibold ${meta.className}`}>{meta.label}</p>
-                      </div>
-                    </div>
-
-                    <div className="text-xs text-[#5E544E] space-y-1">
-                      <p>
-                        UTR:{' '}
-                        <span className="font-mono-code text-[#221E1C]">
-                          {c.transactionReference || 'Awaiting guest UTR submission'}
-                        </span>
+            {/* Mobile Cards */}
+            <div className="mt-5 space-y-3 lg:hidden">
+              {confirmedList.map((c) => (
+                <article
+                  key={c.contributionId}
+                  className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-[#221E1C]">{c.guestName}</p>
+                      <p className="text-xs text-[#6E635C]">
+                        {c.fundTitle} · {c.occasion || 'Wedding'}
+                        {c.village ? ` · ${c.village}` : ''}
                       </p>
-                      <p className="text-[#7A6E66]">{formatIsoDateTime(c.submittedAt)}</p>
-                      {c.blessing && <p className="italic text-[#5E544E]">&ldquo;{c.blessing}&rdquo;</p>}
                     </div>
-
-                    <div className="pt-2 border-t border-[#E6DDD3] flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDetailTarget(c)}
-                        className="min-h-[38px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#221E1C] cursor-pointer"
-                      >
-                        View Details
-                      </button>
-                      {c.status === 'PENDING' && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmTarget(c)}
-                            className="min-h-[38px] px-3 rounded-lg bg-[#2F6B48] text-[#FFFDFA] text-xs font-medium cursor-pointer disabled:opacity-50"
-                          >
-                            Confirm Payment
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => {
-                              setRejectionReason('');
-                              setRejectTarget(c);
-                            }}
-                            className="min-h-[38px] px-3 rounded-lg border border-[#EBCACA] bg-[#FDF2F2] text-xs font-medium text-[#8F2D2D] cursor-pointer disabled:opacity-50"
-                          >
-                            Reject Payment
-                          </button>
-                        </>
-                      )}
+                    <div className="text-right">
+                      <p className="text-base font-semibold text-[#2F6B48] tabular-nums">
+                        {formatInrPrice(c.amount)}
+                      </p>
+                      <p className="text-[11px] font-medium text-[#2F6B48]">
+                        {CONTRIBUTION_STATUS_LABELS.RECEIVED_WITH_LOVE}
+                      </p>
                     </div>
-                  </article>
-                );
-              })}
+                  </div>
+                  <p className="text-xs text-[#5E544E]">
+                    UTR:{' '}
+                    <span className="font-mono-code text-[#221E1C]">
+                      {c.transactionReference || '—'}
+                    </span>
+                  </p>
+                  {c.blessing && (
+                    <p className="text-xs italic text-[#5E544E]">&ldquo;{c.blessing}&rdquo;</p>
+                  )}
+                  <p className="text-[11px] text-[#7A6E66] tabular-nums">
+                    Confirmed {formatIsoDateTime(c.confirmedAt || c.submittedAt)}
+                  </p>
+                </article>
+              ))}
             </div>
           </>
         )}
       </section>
 
-      {/* View Details Modal */}
-      {detailTarget && (
+      {/* Bulk Confirmation Modal */}
+      {bulkModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-[#221E1C]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-        >
-          <div className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl w-full max-w-lg p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-medium text-[#9A784C]">Contribution Record</p>
-                <h3 className="font-display text-2xl font-semibold text-[#221E1C]">
-                  {formatInrPrice(detailTarget.amount)} from {detailTarget.guestName}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailTarget(null)}
-                aria-label="Close details"
-                className="min-h-[36px] min-w-[36px] rounded-lg border border-[#E6DDD3] flex items-center justify-center text-[#5E544E] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <dl className="mt-5 space-y-3 text-sm border-t border-[#ECE3D8] pt-4">
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#7A6E66]">Dream Fund</dt>
-                <dd className="font-medium text-[#221E1C] text-right">{detailTarget.fundTitle}</dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#7A6E66]">Status</dt>
-                <dd className={`font-semibold ${statusMeta(detailTarget.status).className}`}>
-                  {statusMeta(detailTarget.status).label}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#7A6E66]">UPI UTR / Transaction Ref</dt>
-                <dd className="font-mono-code text-xs text-[#221E1C] text-right">
-                  {detailTarget.transactionReference || 'Not submitted yet'}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#7A6E66]">WedWish Payment Ref</dt>
-                <dd className="font-mono-code text-xs text-[#5E544E] text-right">
-                  {detailTarget.paymentReference}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-[#7A6E66]">Submitted At</dt>
-                <dd className="text-[#221E1C] text-right tabular-nums">
-                  {formatIsoDateTime(detailTarget.submittedAt)}
-                </dd>
-              </div>
-              {detailTarget.confirmedAt && (
-                <div className="flex justify-between gap-4">
-                  <dt className="text-[#7A6E66]">Confirmed At</dt>
-                  <dd className="text-[#2F6B48] text-right tabular-nums">
-                    {formatIsoDateTime(detailTarget.confirmedAt)}
-                  </dd>
-                </div>
-              )}
-              {detailTarget.rejectedAt && (
-                <div className="flex justify-between gap-4">
-                  <dt className="text-[#7A6E66]">Rejected At</dt>
-                  <dd className="text-[#8F2D2D] text-right tabular-nums">
-                    {formatIsoDateTime(detailTarget.rejectedAt)}
-                  </dd>
-                </div>
-              )}
-              {detailTarget.rejectionReason && (
-                <div className="pt-2 border-t border-[#EFE7DD]">
-                  <dt className="text-xs text-[#7A6E66] mb-1">Rejection Reason</dt>
-                  <dd className="text-sm text-[#8F2D2D]">{detailTarget.rejectionReason}</dd>
-                </div>
-              )}
-              {detailTarget.blessing && (
-                <div className="pt-2 border-t border-[#EFE7DD]">
-                  <dt className="text-xs text-[#7A6E66] mb-1">Guest Blessing</dt>
-                  <dd className="text-sm text-[#221E1C] leading-relaxed">
-                    &ldquo;{detailTarget.blessing}&rdquo;
-                  </dd>
-                </div>
-              )}
-            </dl>
-
-            <div className="mt-6 flex items-center justify-end gap-2.5">
-              {detailTarget.status === 'PENDING' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRejectionReason('');
-                      setRejectTarget(detailTarget);
-                    }}
-                    className="min-h-[40px] px-4 rounded-xl border border-[#EBCACA] bg-[#FDF2F2] text-sm font-medium text-[#8F2D2D] cursor-pointer"
-                  >
-                    Reject Payment
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmTarget(detailTarget)}
-                    className="min-h-[40px] px-4 rounded-xl bg-[#2F6B48] text-[#FFFDFA] text-sm font-medium cursor-pointer"
-                  >
-                    Confirm Payment
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => setDetailTarget(null)}
-                className="min-h-[40px] px-4 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#5E544E] cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Confirm Payment Dialog */}
-      {confirmTarget && (
-        <div
-          className="fixed inset-0 z-50 bg-[#221E1C]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
+          aria-labelledby="bulk-confirm-title"
         >
           <div className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl w-full max-w-md p-6">
             <div className="flex items-center gap-2 text-[#2F6B48]">
               <ShieldCheck className="w-5 h-5" />
               <span className="text-xs font-semibold uppercase tracking-wide">
-                Manual Payment Verification
+                Bulk Payment Confirmation
               </span>
             </div>
-            <h3 className="mt-2 font-display text-2xl font-semibold text-[#221E1C]">
-              Confirm {formatInrPrice(confirmTarget.amount)}?
+            <h3
+              id="bulk-confirm-title"
+              className="mt-2 font-display text-2xl font-semibold text-[#221E1C]"
+            >
+              Confirm {selectedIds.length}{' '}
+              {selectedIds.length === 1 ? 'payment' : 'payments'}?
             </h3>
             <p className="mt-2 text-sm text-[#5E544E] leading-relaxed">
-              Please verify in your bank or UPI app that you have received{' '}
-              <strong>{formatInrPrice(confirmTarget.amount)}</strong> from{' '}
-              <strong>{confirmTarget.guestName}</strong>
-              {confirmTarget.transactionReference ? (
-                <>
-                  {' '}
-                  with UTR{' '}
-                  <span className="font-mono-code text-[#221E1C]">
-                    {confirmTarget.transactionReference}
-                  </span>
-                </>
-              ) : (
-                ' (note: guest has not entered a UTR reference yet)'
-              )}
-              . Once confirmed, this amount will be added to <strong>{confirmTarget.fundTitle}</strong>.
+              You are about to mark <strong>{selectedIds.length}</strong> selected{' '}
+              {selectedIds.length === 1 ? 'contribution' : 'contributions'} totalling{' '}
+              <strong className="tabular-nums">{formatInrPrice(selectedTotalAmount)}</strong> as{' '}
+              <strong>&ldquo;{CONTRIBUTION_STATUS_LABELS.RECEIVED_WITH_LOVE}&rdquo;</strong>. Please
+              make sure you have verified these payments in your bank or UPI statement.
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setConfirmTarget(null)}
+                disabled={bulkBusy}
+                onClick={() => setBulkModalOpen(false)}
                 className="min-h-[42px] px-4 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#5E544E] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={busyId === confirmTarget.contributionId}
-                onClick={() => void handleConfirmPayment()}
+                disabled={bulkBusy}
+                onClick={() => void handleConfirmSelectedBulk()}
                 className="min-h-[42px] px-5 rounded-xl bg-[#2F6B48] text-[#FFFDFA] text-sm font-medium hover:bg-[#245639] cursor-pointer disabled:opacity-50"
               >
-                {busyId === confirmTarget.contributionId ? 'Confirming…' : 'Confirm Payment'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reject Payment Dialog */}
-      {rejectTarget && (
-        <div
-          className="fixed inset-0 z-50 bg-[#221E1C]/50 backdrop-blur-[2px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl w-full max-w-md p-6">
-            <h3 className="font-display text-2xl font-semibold text-[#221E1C]">
-              Reject Contribution?
-            </h3>
-            <p className="mt-2 text-sm text-[#5E544E] leading-relaxed">
-              This marks {formatInrPrice(rejectTarget.amount)} from{' '}
-              <strong>{rejectTarget.guestName}</strong> as Rejected and excludes it from your Dream
-              Fund totals.
-            </p>
-
-            <div className="mt-4">
-              <label className="block text-xs font-medium text-[#5E544E] mb-1.5">
-                Rejection Reason (Optional)
-              </label>
-              <textarea
-                rows={3}
-                maxLength={VALIDATION_RULES.REJECTION_REASON_MAX}
-                value={rejectionReason}
-                onChange={(e) => setRejectionReason(e.target.value)}
-                placeholder="e.g., Payment not received in bank statement or incorrect UTR"
-                className="w-full p-3 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
-              />
-            </div>
-
-            <div className="mt-6 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setRejectTarget(null)}
-                className="min-h-[42px] px-4 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#5E544E] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyId === rejectTarget.contributionId}
-                onClick={() => void handleRejectPayment()}
-                className="min-h-[42px] px-5 rounded-xl bg-[#8F2D2D] text-[#FFFDFA] text-sm font-medium hover:bg-[#732323] cursor-pointer disabled:opacity-50"
-              >
-                {busyId === rejectTarget.contributionId ? 'Rejecting…' : 'Reject Payment'}
+                {bulkBusy
+                  ? 'Confirming…'
+                  : `Confirm ${selectedIds.length} ${selectedIds.length === 1 ? 'Payment' : 'Payments'}`}
               </button>
             </div>
           </div>

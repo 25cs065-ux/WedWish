@@ -69,7 +69,6 @@ export function GuestWishlistSection({
     setConfirmedGiftTitle(null);
 
     try {
-      // Compare this wishlist gift against OTHER gifts/reservations in this wedding (excluding itself).
       const analysis = await checkWeddingGiftConflict(weddingId, {
         title: gift.title,
         description: gift.description,
@@ -80,7 +79,6 @@ export function GuestWishlistSection({
       setPendingGift(gift);
       setConflictAnalysis(analysis);
     } catch {
-      // AI failure never blocks reservation — show fallback notice and allow guest to continue.
       setPendingGift(gift);
       setConflictAnalysis(CLIENT_FALLBACK_CONFLICT);
     } finally {
@@ -100,7 +98,6 @@ export function GuestWishlistSection({
     setError(null);
 
     try {
-      // Always execute the exact Phase 2 atomic server-side reservation transaction.
       const result = await reserveWeddingGift(weddingId, targetGift.giftId, {
         aiConflictLevel: analysis?.aiAvailable ? analysis.conflict.level : undefined,
         aiMatchingGift: analysis?.aiAvailable ? analysis.conflict.matchingGift : undefined,
@@ -118,7 +115,6 @@ export function GuestWishlistSection({
           ? err.message
           : 'This gift could not be reserved right now. Please try again.',
       );
-      // Always refresh wishlist after a conflict so stale availability clears immediately.
       await onRefresh();
     } finally {
       setReservingGiftId(null);
@@ -145,7 +141,8 @@ export function GuestWishlistSection({
             Wedding Wishlist
           </h2>
           <p className="mt-1 text-sm text-[#5E544E]">
-            Reserve a gift you&apos;d like to bring or send so no two guests choose the same item.
+            Reserve a gift immediately as &ldquo;Planned with love&rdquo; so no two guests choose
+            the same item.
           </p>
         </div>
 
@@ -165,8 +162,9 @@ export function GuestWishlistSection({
           <div className="flex items-start gap-2.5">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              You&apos;ve reserved <strong>{confirmedGiftTitle}</strong>! You can review or cancel
-              it anytime under My Reservations.
+              <strong>{confirmedGiftTitle}</strong> is reserved and marked{' '}
+              <strong>&ldquo;Planned with love&rdquo;</strong>! You can change or cancel your gift
+              plan anytime under My Gift Plans before the couple marks it received.
             </span>
           </div>
           <button
@@ -174,7 +172,7 @@ export function GuestWishlistSection({
             onClick={onGoToReservations}
             className="text-xs font-semibold underline underline-offset-2 text-[#2F6B48] whitespace-nowrap cursor-pointer"
           >
-            View My Reservations
+            View My Gift Plans
           </button>
         </div>
       )}
@@ -223,8 +221,8 @@ export function GuestWishlistSection({
           </div>
           <p className="text-base font-medium text-[#221E1C]">No gifts available right now</p>
           <p className="mt-1.5 text-sm text-[#6E635C] max-w-md mx-auto leading-relaxed">
-            The couple may still be adding wishes or all current items have already been reserved.
-            You can also suggest a thoughtful gift idea!
+            The couple may still be adding wishes or all current items have already been planned.
+            You can also plan a custom gift idea!
           </p>
         </div>
       ) : filteredGifts.length === 0 ? (
@@ -277,7 +275,7 @@ export function GuestWishlistSection({
                         </span>
                       ) : (
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border bg-[#F2F0EE] text-[#5E544E] border-[#DDD6CF] text-xs font-medium">
-                          Already Reserved
+                          Planned with love
                         </span>
                       )}
                     </div>
@@ -338,7 +336,7 @@ export function GuestWishlistSection({
                     </button>
                   ) : (
                     <div className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#EFE7DD] text-[#6E635C] text-sm font-medium flex items-center justify-center">
-                      Already Reserved
+                      Planned with love
                     </div>
                   )}
                 </div>
@@ -353,7 +351,7 @@ export function GuestWishlistSection({
         proposedTitle={pendingGift?.title || ''}
         analysis={conflictAnalysis}
         confirming={Boolean(reservingGiftId)}
-        confirmLabel="Confirm Reservation"
+        confirmLabel="Reserve Gift"
         onProceed={() => void handleConfirmReservation()}
         onPickAnother={handlePickAnother}
         onSelectAlternative={onSuggestAlternative ? handleSelectAlternative : undefined}

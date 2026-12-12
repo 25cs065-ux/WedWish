@@ -1,7 +1,7 @@
 /**
- * WedWish Phase 1 — Firestore Security Rules Verification Test Suite
+ * WedWish — Firestore Security Rules Verification Test Suite
  *
- * Verifies all "Dirty Dozen" adversarial payloads defined in security_spec.md
+ * Verifies all adversarial payloads defined in security_spec.md
  * return PERMISSION_DENIED against firestore.rules.
  *
  * Run against a local Firebase Emulator with:
@@ -11,7 +11,7 @@
 export interface SecurityTestCase {
   id: number;
   name: string;
-  actor: 'unauthenticated' | 'anonymous_guest' | 'verified_user_a' | 'verified_user_b' | 'verified_user_c';
+  actor: 'unauthenticated' | 'anonymous_guest' | 'anonymous_guest_2' | 'verified_user_a' | 'verified_user_b' | 'verified_user_c';
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   path: string;
   payload?: Record<string, unknown>;
@@ -189,4 +189,128 @@ export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
     },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Guest attempting to self-confirm own money contribution',
+    actor: 'anonymous_guest',
+    operation: 'update',
+    path: 'weddings/WW-VALID1/contributions/contrib-1',
+    payload: {
+      status: 'RECEIVED_WITH_LOVE',
+      confirmedBy: 'anon-1',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Guest attempting to modify contribution amount during recheck',
+    actor: 'anonymous_guest',
+    operation: 'update',
+    path: 'weddings/WW-VALID1/contributions/contrib-recheck-1',
+    payload: {
+      amount: 50001,
+      transactionReference: 'UTR9988776655',
+      status: 'AWAITING_PAYMENT_CHECK',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 15,
+    name: 'Guest attempting to read another guest money contribution',
+    actor: 'anonymous_guest_2',
+    operation: 'get',
+    path: 'weddings/WW-VALID1/contributions/contrib-1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 16,
+    name: 'Couple attempting to delete a reserved wishlist gift',
+    actor: 'verified_user_a',
+    operation: 'delete',
+    path: 'weddings/WW-VALID1/gifts/gift-reserved-1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 17,
+    name: 'Couple attempting to inject obsolete gift approval status/fields on suggestion',
+    actor: 'verified_user_a',
+    operation: 'update',
+    path: 'weddings/WW-VALID1/suggestions/sug-1',
+    payload: {
+      status: 'APPROVED',
+      reviewedBy: 'uid-a',
+      convertedGiftId: 'gift-1',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 18,
+    name: 'User attempting to write to removed legacy chandloBooks collection',
+    actor: 'verified_user_a',
+    operation: 'create',
+    path: 'chandloBooks/book-1',
+    payload: {
+      bookId: 'book-1',
+      ownerUid: 'uid-a',
+      title: 'Legacy Book',
+      totalEntries: 0,
+      totalAmount: 0,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 19,
+    name: 'Guest attempting to read couple-only familyInsights or familyRelationships',
+    actor: 'anonymous_guest',
+    operation: 'get',
+    path: 'weddings/WW-VALID1/familyInsights/fam-1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 20,
+    name: 'Couple attempting to disable non-overridable privacy invariants (disableRankings=false)',
+    actor: 'verified_user_a',
+    operation: 'update',
+    path: 'weddings/WW-VALID1',
+    payload: {
+      privacySettings: {
+        hideIndividualAmounts: false,
+        hideContributorIdentities: false,
+        disableRankings: false,
+        anonymousGiftingEnabled: true,
+        collectiveProgressEnabled: true,
+        guestsViewOwnOnly: false,
+      },
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 21,
+    name: 'Guest attempting direct Firestore read of private groupGift proposal',
+    actor: 'anonymous_guest',
+    operation: 'get',
+    path: 'weddings/WW-VALID1/groupGifts/gg-1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 22,
+    name: 'Participant attempting direct Firestore read of another participant contribution record',
+    actor: 'anonymous_guest_2',
+    operation: 'get',
+    path: 'weddings/WW-VALID1/groupGifts/gg-1/participants/anon-1',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 23,
+    name: 'Participant attempting direct Firestore write to forge groupGift purchaseAuthorized',
+    actor: 'anonymous_guest',
+    operation: 'update',
+    path: 'weddings/WW-VALID1/groupGifts/gg-1',
+    payload: {
+      purchaseAuthorized: true,
+      status: 'PURCHASE_AUTHORIZED',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
+

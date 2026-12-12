@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { VALIDATION_RULES } from '../src/types/wedwish.ts';
+import { VALIDATION_RULES, normalizeGiftPlanStatus } from '../src/types/wedwish.ts';
 import type {
   CheckGiftConflictInput,
   CheckGiftConflictResponse,
@@ -368,21 +368,20 @@ export class GiftConflictDetectionService {
 
     const proposed = validatedInput.data;
 
-    // 3. Fetch ONLY gifts, active reservations, and pending suggestions for THIS wedding
-    const [giftDocs, activeReservationDocs, suggestionDocs] = await Promise.all([
+    // 3. Fetch ONLY gifts, planned reservations, and planned guest suggestions for THIS wedding
+    const [giftDocs, reservationDocs, suggestionDocs] = await Promise.all([
       this.store.queryCollection(`weddings/${cleanWeddingId}/gifts`),
       this.store.queryCollection('reservations', [
         { field: 'weddingId', op: '==', value: cleanWeddingId },
-        { field: 'status', op: '==', value: 'ACTIVE' },
       ]),
-      this.store.queryCollection(`weddings/${cleanWeddingId}/suggestions`, [
-        { field: 'status', op: '==', value: 'PENDING' },
-      ]),
+      this.store.queryCollection(`weddings/${cleanWeddingId}/suggestions`),
     ]);
 
-    // Track which giftIds have an active reservation WITHOUT ever storing guestId or reservationId
+    // Track which giftIds have an active/received plan WITHOUT ever storing guestId or reservationId
     const activelyReservedGiftIds = new Set<string>();
-    for (const resDoc of activeReservationDocs) {
+    for (const resDoc of reservationDocs) {
+      const st = normalizeGiftPlanStatus(resDoc.data.status);
+      if (st !== 'PLANNED_WITH_LOVE' && st !== 'RECEIVED') continue;
       const gid = typeof resDoc.data.giftId === 'string' ? resDoc.data.giftId : '';
       if (gid) activelyReservedGiftIds.add(gid);
     }
@@ -433,8 +432,10 @@ export class GiftConflictDetectionService {
       });
     }
 
-    // Include active PENDING suggestions (strictly stripped of suggestedBy / guest info)
+    // Include planned/received guest suggestions (strictly stripped of suggestedBy / guest info)
     for (const doc of suggestionDocs) {
+      const st = normalizeGiftPlanStatus(doc.data.status);
+      if (st === 'CANCELLED') continue;
       const title = sanitizeUntrustedText(String(doc.data.giftName || ''));
       if (!title) continue;
       const norm = normalizeForCompare(title);

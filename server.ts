@@ -10,6 +10,19 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { createPhase2Router } from './server/phase2Routes.ts';
 import { createAdminFirestoreStore } from './server/phase2Service.ts';
 import { createPhase4Router } from './server/phase4Routes.ts';
+import { createAdvancedAiRouter } from './server/advancedAiRoutes.ts';
+import {
+  createDemoRouter,
+  isValidDemoCoupleClaims,
+  isValidDemoGuestClaims,
+  resolveDemoSession,
+} from './server/demoRoutes.ts';
+import { ensureDemoWeddingSeeded } from './server/demoSeedService.ts';
+import {
+  DEMO_COUPLE_CLAIM_KEY,
+  DEMO_ROLE_CLAIM_KEY,
+  DEMO_WEDDING_ID,
+} from './src/types/wedwish.ts';
 
 dotenv.config();
 
@@ -25,7 +38,10 @@ interface AppletFirebaseConfig {
   firestoreDatabaseId?: string;
 }
 
-function loadFirebaseAdminConfig(): { projectId: string | null; firestoreDatabaseId: string | null } {
+function loadFirebaseAdminConfig(): {
+  projectId: string | null;
+  firestoreDatabaseId: string | null;
+} {
   const envProjectId = process.env.VITE_FIREBASE_PROJECT_ID?.trim();
   if (envProjectId) {
     const envDbId = process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() || null;
@@ -52,11 +68,28 @@ function loadFirebaseAdminConfig(): { projectId: string | null; firestoreDatabas
   return { projectId: null, firestoreDatabaseId: null };
 }
 
+function sanitizeServiceAccountEmail(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!cleaned) return undefined;
+  if (!/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(cleaned)) {
+    console.warn(
+      '[WedWish Admin] Ignoring invalid FIREBASE_SERVICE_ACCOUNT_ID format; expected a service account email address.',
+    );
+    return undefined;
+  }
+  return cleaned;
+}
+
 const { projectId: firebaseProjectId, firestoreDatabaseId } = loadFirebaseAdminConfig();
+const configuredServiceAccountId = sanitizeServiceAccountEmail(process.env.FIREBASE_SERVICE_ACCOUNT_ID);
 const adminApp = firebaseProjectId
   ? getApps().length > 0
     ? getApp()
-    : initializeApp({ projectId: firebaseProjectId })
+    : initializeApp({
+        projectId: firebaseProjectId,
+        ...(configuredServiceAccountId ? { serviceAccountId: configuredServiceAccountId } : {}),
+      })
   : null;
 const adminDb = adminApp
   ? firestoreDatabaseId
@@ -69,6 +102,24 @@ interface AuthenticatedRequest extends Request {
   decodedToken?: DecodedIdToken;
 }
 
+function hasDemoClaims(decoded?: DecodedIdToken): boolean {
+  if (!decoded) return false;
+  const record = decoded as Record<string, unknown>;
+  return record[DEMO_COUPLE_CLAIM_KEY] !== undefined || record[DEMO_ROLE_CLAIM_KEY] !== undefined;
+}
+
+function extractRequestedWeddingId(req: Request): string | null {
+  const paramId = typeof req.params?.weddingId === 'string' ? req.params.weddingId.trim() : '';
+  if (paramId) return paramId;
+  const body = req.body as { weddingId?: unknown } | undefined;
+  if (body && typeof body.weddingId === 'string' && body.weddingId.trim()) {
+    return body.weddingId.trim();
+  }
+  const queryId = typeof req.query?.weddingId === 'string' ? req.query.weddingId.trim() : '';
+  if (queryId) return queryId;
+  return null;
+}
+
 async function requireAuthenticatedFirebaseUser(
   req: AuthenticatedRequest,
   res: Response,
@@ -77,24 +128,69 @@ async function requireAuthenticatedFirebaseUser(
   if (!adminApp) {
     res.status(503).json({
       error: 'Firebase project is not configured on the server.',
+      code: 'FIREBASE_UNCONFIGURED',
     });
     return;
   }
 
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Missing Authorization Bearer token.' });
+    res.status(401).json({
+      error: 'Missing Authorization Bearer token.',
+      code: 'UNAUTHENTICATED',
+    });
     return;
   }
 
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
-    res.status(401).json({ error: 'Empty Authorization Bearer token.' });
+    res.status(401).json({
+      error: 'Empty Authorization Bearer token.',
+      code: 'UNAUTHENTICATED',
+    });
     return;
   }
 
   try {
-    const decoded = await getAuth(adminApp).verifyIdToken(idToken);
+    let decoded = await getAuth(adminApp).verifyIdToken(idToken);
+
+    // If this is an anonymous Firebase session without custom claims, check whether
+    // the server registered an isolated WW-DEMO-2027 demo session for this UID.
+    if (
+      !hasDemoClaims(decoded) &&
+      decoded.firebase?.sign_in_provider === 'anonymous' &&
+      phase2Store
+    ) {
+      const demoSession = await resolveDemoSession(phase2Store, decoded.uid);
+      if (demoSession) {
+        decoded = {
+          ...decoded,
+          uid: demoSession.effectiveUid,
+          [DEMO_COUPLE_CLAIM_KEY]: DEMO_WEDDING_ID,
+          [DEMO_ROLE_CLAIM_KEY]: demoSession.role,
+        } as DecodedIdToken;
+      }
+    }
+
+    // Strict demo isolation: custom demo tokens and server-backed demo sessions are restricted exclusively to WW-DEMO-2027.
+    if (hasDemoClaims(decoded)) {
+      if (!isValidDemoCoupleClaims(decoded) && !isValidDemoGuestClaims(decoded)) {
+        res.status(403).json({
+          error: 'Invalid demo session claims.',
+          code: 'INVALID_DEMO_TOKEN',
+        });
+        return;
+      }
+      const requestedWeddingId = extractRequestedWeddingId(req);
+      if (requestedWeddingId && requestedWeddingId.toUpperCase() !== DEMO_WEDDING_ID) {
+        res.status(403).json({
+          error: `Demo sessions are strictly isolated to ${DEMO_WEDDING_ID} and cannot access other weddings.`,
+          code: 'DEMO_WEDDING_ISOLATION',
+        });
+        return;
+      }
+    }
+
     req.decodedToken = decoded;
     next();
   } catch (err) {
@@ -108,6 +204,7 @@ async function requireAuthenticatedFirebaseUser(
     });
     res.status(401).json({
       error: `Authentication verification failed (${code}): ${message} [backend project: ${firebaseProjectId}]`,
+      code,
     });
   }
 }
@@ -117,15 +214,70 @@ async function requireVerifiedFirebaseUser(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  await requireAuthenticatedFirebaseUser(req, res, () => {
-    if (!req.decodedToken?.email_verified) {
-      res.status(403).json({
-        error: 'A verified Google account is required for this operation.',
-      });
-      return;
-    }
-    next();
-  });
+  try {
+    await requireAuthenticatedFirebaseUser(req, res, () => {
+      if (hasDemoClaims(req.decodedToken)) {
+        res.status(403).json({
+          error: 'Demo sessions cannot perform this action. Please sign in with a Google account.',
+          code: 'DEMO_ACTION_NOT_ALLOWED',
+        });
+        return;
+      }
+      if (!req.decodedToken?.email_verified) {
+        res.status(403).json({
+          error: 'A verified Google account is required for this operation.',
+          code: 'EMAIL_NOT_VERIFIED',
+        });
+        return;
+      }
+      next();
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function requireCoupleOrDemoCoupleUser(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    await requireAuthenticatedFirebaseUser(req, res, () => {
+      const decoded = req.decodedToken;
+      if (isValidDemoCoupleClaims(decoded)) {
+        const requestedWeddingId = extractRequestedWeddingId(req);
+        if (requestedWeddingId && requestedWeddingId.toUpperCase() !== DEMO_WEDDING_ID) {
+          res.status(403).json({
+            error: `Demo couple sessions are strictly isolated to ${DEMO_WEDDING_ID}.`,
+            code: 'DEMO_WEDDING_ISOLATION',
+          });
+          return;
+        }
+        next();
+        return;
+      }
+
+      if (hasDemoClaims(decoded)) {
+        res.status(403).json({
+          error: 'Only couple members can perform this action.',
+          code: 'COUPLE_ROLE_REQUIRED',
+        });
+        return;
+      }
+
+      if (!decoded?.email_verified) {
+        res.status(403).json({
+          error: 'A verified Google account is required for this operation.',
+          code: 'EMAIL_NOT_VERIFIED',
+        });
+        return;
+      }
+      next();
+    });
+  } catch (err) {
+    next(err);
+  }
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -175,7 +327,8 @@ function resolvePublicAppUrl(req: Request): string {
 async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  // JSON body parser registered BEFORE all API routes (128 KB handles bulk confirmations safely).
+  app.use(express.json({ limit: '128kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
@@ -356,29 +509,122 @@ async function startServer(): Promise<void> {
     },
   );
 
+  // Built-in Demo Wedding: Status, Isolated Custom Token Issuance & Protected Reset
+  app.use(
+    createDemoRouter({
+      adminApp,
+      store: phase2Store,
+      firebaseProjectId,
+      requireAuthenticatedFirebaseUser,
+    }),
+  );
+
   // Phase 2 & 3: Wishlist, Atomic Gift Reservations, Cancellations, Guest Suggestions, AI Conflict Detection & Surprise Mode
   app.use(
     createPhase2Router({
       store: phase2Store,
       firebaseProjectId,
-      requireVerifiedFirebaseUser,
+      requireVerifiedFirebaseUser: requireCoupleOrDemoCoupleUser,
       requireAuthenticatedFirebaseUser,
     }),
   );
 
-  // Phase 4: Shagun Contributions, Dream Funds, Unified Couple Dashboard & PDF Exports
+  // Phase 4 & Chandlo Book: Shagun Contributions, Dream Funds, Bulk Confirmation, Unified Dashboard, Read-Only Chandlo Book & PDF/CSV Exports
   app.use(
     createPhase4Router({
       store: phase2Store,
       firebaseProjectId,
-      requireVerifiedFirebaseUser,
+      requireVerifiedFirebaseUser: requireCoupleOrDemoCoupleUser,
       requireAuthenticatedFirebaseUser,
     }),
   );
 
-  // Never fall through to HTML SPA fallback for unmatched /api/* endpoints.
-  app.use('/api', (_req: Request, res: Response) => {
-    res.status(404).json({ error: 'API endpoint not found.' });
+  // Advanced AI Features: Shagun Reciprocity Intelligence, Gift Fairness & Privacy Guardian, and AI Group Gift Coordinator
+  app.use(
+    createAdvancedAiRouter({
+      store: phase2Store,
+      firebaseProjectId,
+      requireVerifiedFirebaseUser: requireCoupleOrDemoCoupleUser,
+      requireAuthenticatedFirebaseUser,
+    }),
+  );
+
+  // JSON-only 404 handler for unknown /api/* paths (never fall through to HTML SPA fallback).
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+      code: 'API_NOT_FOUND',
+    });
+  });
+
+  // Global error middleware: guarantees JSON { error, code } for all API errors
+  // including body-too-large (413) and invalid JSON (400).
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!err) {
+      next();
+      return;
+    }
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+
+    const expressErr = err as {
+      type?: string;
+      status?: number;
+      statusCode?: number;
+      name?: string;
+      code?: string;
+      message?: string;
+    } | null;
+
+    if (
+      expressErr?.type === 'entity.too.large' ||
+      expressErr?.name === 'PayloadTooLargeError' ||
+      expressErr?.status === 413 ||
+      expressErr?.statusCode === 413
+    ) {
+      console.error('[WedWish API] Payload too large:', {
+        method: req.method,
+        path: req.path,
+        type: expressErr?.type ?? expressErr?.name,
+      });
+      res.status(413).json({
+        error: 'Request payload is too large.',
+        code: 'PAYLOAD_TOO_LARGE',
+      });
+      return;
+    }
+
+    if (expressErr?.type === 'entity.parse.failed' || expressErr?.status === 400) {
+      res.status(400).json({
+        error: 'Invalid JSON request body.',
+        code: 'INVALID_JSON',
+      });
+      return;
+    }
+
+    const status =
+      typeof expressErr?.status === 'number' && expressErr.status >= 400 && expressErr.status < 600
+        ? expressErr.status
+        : typeof expressErr?.statusCode === 'number' &&
+            expressErr.statusCode >= 400 &&
+            expressErr.statusCode < 600
+          ? expressErr.statusCode
+          : 500;
+
+    console.error('[WedWish API] Unhandled server error:', {
+      method: req.method,
+      path: req.path,
+      status,
+      name: expressErr?.name,
+      message: expressErr?.message || (err instanceof Error ? err.message : String(err)),
+    });
+
+    res.status(status).json({
+      error: status >= 500 ? 'Unexpected server error. Please try again.' : expressErr?.message || 'Request failed.',
+      code: typeof expressErr?.code === 'string' && expressErr.code ? expressErr.code : 'INTERNAL_ERROR',
+    });
   });
 
   if (!IS_PRODUCTION) {
@@ -400,6 +646,8 @@ async function startServer(): Promise<void> {
     console.log(
       `WedWish server running on http://0.0.0.0:${PORT} (Firebase Admin project: ${firebaseProjectId || 'unconfigured'})`,
     );
+    // Idempotent, non-blocking startup auto-seed for WW-DEMO-2027.
+    void ensureDemoWeddingSeeded(phase2Store);
   });
 }
 

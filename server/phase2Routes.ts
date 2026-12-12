@@ -8,6 +8,7 @@ import type {
   CreateGiftInput,
   CreateSuggestionInput,
   UpdateGiftInput,
+  UpdateSuggestionInput,
 } from '../src/types/wedwish.ts';
 
 export interface AuthenticatedRequest extends Request {
@@ -191,6 +192,46 @@ export function createPhase2Router({
     },
   );
 
+  router.post(
+    '/api/weddings/:weddingId/reservations/:reservationId/received',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const reservation = await service.markReservationReceived(
+          String(req.params.weddingId || ''),
+          String(req.params.reservationId || ''),
+          req.decodedToken!.uid,
+        );
+        res.json({ reservation });
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.post(
+    '/api/weddings/:weddingId/reservations/:reservationId/thank-you',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const body = (req.body || {}) as { message?: unknown };
+        const reservation = await service.sendReservationThankYou(
+          String(req.params.weddingId || ''),
+          String(req.params.reservationId || ''),
+          req.decodedToken!.uid,
+          typeof body.message === 'string' ? body.message : '',
+        );
+        res.json({ reservation });
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
   router.get(
     '/api/weddings/:weddingId/suggestions',
     requireVerifiedFirebaseUser,
@@ -210,20 +251,39 @@ export function createPhase2Router({
   );
 
   router.post(
-    '/api/weddings/:weddingId/suggestions/:suggestionId/review',
+    '/api/weddings/:weddingId/suggestions/:suggestionId/received',
     requireVerifiedFirebaseUser,
     async (req: AuthenticatedRequest, res: Response) => {
       const service = getService(res);
       if (!service) return;
       try {
-        const body = (req.body || {}) as { decision?: unknown };
-        const result = await service.reviewSuggestion(
+        const suggestion = await service.markSuggestionReceived(
           String(req.params.weddingId || ''),
           String(req.params.suggestionId || ''),
           req.decodedToken!.uid,
-          body.decision as 'APPROVED' | 'REJECTED',
         );
-        res.json(result);
+        res.json({ suggestion });
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.post(
+    '/api/weddings/:weddingId/suggestions/:suggestionId/thank-you',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const body = (req.body || {}) as { message?: unknown };
+        const suggestion = await service.sendSuggestionThankYou(
+          String(req.params.weddingId || ''),
+          String(req.params.suggestionId || ''),
+          req.decodedToken!.uid,
+          typeof body.message === 'string' ? body.message : '',
+        );
+        res.json({ suggestion });
       } catch (err) {
         handlePhase2RouteError(err, res, firebaseProjectId);
       }
@@ -355,6 +415,24 @@ export function createPhase2Router({
     },
   );
 
+  router.get(
+    '/api/weddings/:weddingId/my-suggestions',
+    requireAuthenticatedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const suggestions = await service.getGuestSuggestions(
+          String(req.params.weddingId || ''),
+          req.decodedToken!.uid,
+        );
+        res.json({ suggestions });
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
   router.post(
     '/api/weddings/:weddingId/suggestions',
     requireAuthenticatedFirebaseUser,
@@ -368,6 +446,45 @@ export function createPhase2Router({
           (req.body || {}) as CreateSuggestionInput,
         );
         res.status(201).json({ suggestion });
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.patch(
+    '/api/weddings/:weddingId/suggestions/:suggestionId',
+    requireAuthenticatedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const suggestion = await service.updateGuestSuggestion(
+          String(req.params.weddingId || ''),
+          String(req.params.suggestionId || ''),
+          req.decodedToken!.uid,
+          (req.body || {}) as UpdateSuggestionInput,
+        );
+        res.json({ suggestion });
+      } catch (err) {
+        handlePhase2RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.post(
+    '/api/weddings/:weddingId/suggestions/:suggestionId/cancel',
+    requireAuthenticatedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const result = await service.cancelGuestSuggestion(
+          String(req.params.weddingId || ''),
+          String(req.params.suggestionId || ''),
+          req.decodedToken!.uid,
+        );
+        res.json(result);
       } catch (err) {
         handlePhase2RouteError(err, res, firebaseProjectId);
       }

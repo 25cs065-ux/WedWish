@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -48,6 +49,18 @@ export function validateWeddingFormInput(input: CreateWeddingInput): string | nu
     return 'Please enter a valid UPI ID (for example, name@okhdfcbank) or leave it blank.';
   }
   return null;
+}
+
+export async function getWeddingById(weddingId: string): Promise<Wedding | null> {
+  assertDbReady();
+  const path = `weddings/${weddingId}`;
+  try {
+    const snap = await getDoc(doc(db, 'weddings', weddingId));
+    if (!snap.exists()) return null;
+    return snap.data() as Wedding;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }
 
 export async function getUserWeddings(uid: string): Promise<Wedding[]> {

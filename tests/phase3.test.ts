@@ -653,16 +653,16 @@ describe('WedWish Phase 3 – AI-Powered Gift Conflict Detection (12 Acceptance 
       },
     });
 
-    // Guest can still proceed to suggest and reserve without being blocked by AI failure
+    // Guest can still proceed to plan a gift and reserve without being blocked by AI failure
     const suggestion = await phase2.createSuggestion(weddingId, guestBUid, {
       giftName: 'Electric Kettle',
       category: 'Home & Kitchen',
       estimatedPrice: 2200,
     });
-    assert.equal(suggestion.status, 'PENDING');
+    assert.equal(suggestion.status, 'PLANNED_WITH_LOVE');
 
     const reserved = await phase2.reserveGift(weddingId, existing.giftId, guestBUid);
-    assert.equal(reserved.reservation.status, 'ACTIVE');
+    assert.equal(reserved.reservation.status, 'PLANNED_WITH_LOVE');
   });
 
   it('TEST 10 – Privacy audit: Gemini payload NEVER contains guest names, emails, UIDs, reservation IDs, or couple UPI', async () => {

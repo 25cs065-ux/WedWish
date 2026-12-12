@@ -1,8 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, IndianRupee, ShieldCheck } from 'lucide-react';
-import { updateWeddingSettingsOnServer, updateWeddingUpiOnServer } from '../../lib/api';
+import { AlertCircle, CheckCircle2, IndianRupee, Lock, ShieldCheck } from 'lucide-react';
 import {
+  fetchWeddingPrivacySettings,
+  updateWeddingPrivacySettings,
+  updateWeddingSettingsOnServer,
+  updateWeddingUpiOnServer,
+} from '../../lib/api';
+import {
+  DEFAULT_GIFT_PRIVACY_SETTINGS,
   VALIDATION_RULES,
+  type GiftPrivacySettings,
   type Wedding,
   type WeddingUpiPublicInfo,
 } from '../../types/wedwish';
@@ -32,12 +39,57 @@ export function SettingsTab({
   const [upiNotice, setUpiNotice] = useState<string | null>(null);
   const [upiError, setUpiError] = useState<string | null>(null);
 
+  // Feature 2: Gift Privacy Settings
+  const [privacySettings, setPrivacySettings] = useState<GiftPrivacySettings>(
+    wedding.privacySettings || DEFAULT_GIFT_PRIVACY_SETTINGS,
+  );
+  const [privacySavingKey, setPrivacySavingKey] = useState<string | null>(null);
+  const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+
   useEffect(() => {
     setUpiDraft(wedding.upiId || '');
     setReceivingNameDraft(
       wedding.receivingName || `${wedding.partner1Name} & ${wedding.partner2Name}`,
     );
   }, [wedding.upiId, wedding.receivingName, wedding.partner1Name, wedding.partner2Name]);
+
+  useEffect(() => {
+    let active = true;
+    fetchWeddingPrivacySettings(wedding.weddingId)
+      .then((loaded) => {
+        if (active) setPrivacySettings(loaded);
+      })
+      .catch(() => {
+        // Retain current or default privacy-first settings
+      });
+    return () => {
+      active = false;
+    };
+  }, [wedding.weddingId]);
+
+  const handleTogglePrivacyPreference = async (
+    key: 'hideContributorIdentities' | 'anonymousGiftingEnabled' | 'collectiveProgressEnabled',
+  ) => {
+    if (privacySavingKey) return;
+    const nextValue = !privacySettings[key];
+    setPrivacySavingKey(key);
+    setPrivacyError(null);
+    setPrivacyNotice(null);
+    try {
+      const updated = await updateWeddingPrivacySettings(wedding.weddingId, {
+        [key]: nextValue,
+      });
+      setPrivacySettings(updated);
+      setPrivacyNotice('Gift Privacy Settings updated and enforced immediately on the server.');
+    } catch (err) {
+      setPrivacyError(
+        err instanceof Error ? err.message : 'Unable to update Gift Privacy Settings.',
+      );
+    } finally {
+      setPrivacySavingKey(null);
+    }
+  };
 
   const handleToggleSurpriseMode = async () => {
     if (toggling) return;
@@ -251,6 +303,109 @@ export function SettingsTab({
           </button>
         </div>
       </section>
+
+      {/* Feature 2: Gift Privacy Settings */}
+      <section className="bg-[#FFFDFA] border border-[#E6DDD3] rounded-2xl p-6 sm:p-8">
+        <div className="flex items-start justify-between gap-4 pb-6 border-b border-[#ECE3D8]">
+          <div>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#221E1C]">
+              Gift Privacy Settings
+            </h2>
+            <p className="mt-1 text-sm text-[#5E544E] max-w-2xl">
+              Protect guest dignity and control how anonymous gifting and collective Dream Fund
+              progress appear to guests. Core cross-guest isolation guarantees cannot be weakened.
+            </p>
+          </div>
+          <Lock className="w-5 h-5 text-[#2F6B48] shrink-0 mt-1" />
+        </div>
+
+        {privacyNotice && (
+          <div className="mt-5 p-3.5 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6] text-sm text-[#2F6B48] flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{privacyNotice}</span>
+          </div>
+        )}
+
+        {privacyError && (
+          <div
+            role="alert"
+            className="mt-5 p-3.5 rounded-xl bg-[#FDF2F2] border border-[#EBCACA] text-sm text-[#8F2D2D] flex items-start gap-2.5"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{privacyError}</span>
+          </div>
+        )}
+
+        {/* Non-overridable privacy invariants */}
+        <div className="mt-6 p-4 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6] space-y-2 text-xs sm:text-sm">
+          <p className="font-semibold text-[#2F6B48] inline-flex items-center gap-1.5">
+            <Lock className="w-4 h-4" />
+            <span>Always Enforced (Non-Overridable Safeguards)</span>
+          </p>
+          <ul className="space-y-1 text-[#221E1C] list-disc pl-5">
+            <li>Hide individual contribution amounts from other guests (Always ON)</li>
+            <li>Disable contributor rankings, leaderboards, and comparisons (Always ON)</li>
+            <li>Guests can view only their own contributions &amp; receipts (Always ON)</li>
+          </ul>
+        </div>
+
+        {/* Toggleable couple preferences */}
+        <div className="mt-6 divide-y divide-[#ECE3D8]">
+          {[
+            {
+              key: 'anonymousGiftingEnabled' as const,
+              title: 'Allow anonymous gifting',
+              description:
+                'Let guests hide their name publicly and from other guests while retaining UPI details for your manual payment verification.',
+              checked: privacySettings.anonymousGiftingEnabled,
+            },
+            {
+              key: 'collectiveProgressEnabled' as const,
+              title: 'Show collective Dream Fund progress to guests',
+              description:
+                'Display overall confirmed Dream Fund totals and percentage bars to guests (individual contributions are never shown). Turn off to hide collective totals too.',
+              checked: privacySettings.collectiveProgressEnabled,
+            },
+            {
+              key: 'hideContributorIdentities' as const,
+              title: 'Hide contributor identities in public summaries',
+              description:
+                'Ensure guest names never appear on public wedding views or guest-safe summary downloads.',
+              checked: privacySettings.hideContributorIdentities,
+            },
+          ].map((item) => (
+            <div
+              key={item.key}
+              className="py-5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="space-y-1 max-w-2xl">
+                <p className="text-sm sm:text-base font-semibold text-[#221E1C]">{item.title}</p>
+                <p className="text-xs sm:text-sm text-[#5E544E] leading-relaxed">
+                  {item.description}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={item.checked}
+                aria-label={item.title}
+                disabled={privacySavingKey !== null}
+                onClick={() => void handleTogglePrivacyPreference(item.key)}
+                className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                  item.checked ? 'bg-[#221E1C]' : 'bg-[#D8CBBF]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-6 w-6 transform rounded-full bg-[#FFFDFA] transition-transform ${
+                    item.checked ? 'translate-x-7' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
+

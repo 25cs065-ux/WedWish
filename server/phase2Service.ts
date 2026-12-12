@@ -3,8 +3,10 @@ import { Timestamp, type Firestore, type Query } from 'firebase-admin/firestore'
 import {
   GIFT_CATEGORIES,
   GIFT_PRIORITIES,
+  PRESET_THANK_YOU_MESSAGES,
   VALIDATION_RULES,
   isSafeHttpUrl,
+  normalizeGiftPlanStatus,
   type AiConflictDecisionInput,
   type ConflictLevel,
   type CoupleReservationView,
@@ -22,6 +24,7 @@ import {
   type ReservationStatus,
   type SuggestionStatus,
   type UpdateGiftInput,
+  type UpdateSuggestionInput,
   type WishlistGift,
 } from '../src/types/wedwish.ts';
 
@@ -358,6 +361,18 @@ function sanitizeOptionalAiMetadata(
   return meta;
 }
 
+function validatePresetThankYou(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  if (!(PRESET_THANK_YOU_MESSAGES as readonly string[]).includes(clean)) {
+    throw new Phase2Error(
+      400,
+      'INVALID_THANK_YOU_PRESET',
+      'Please choose one of the preset thank-you messages.',
+    );
+  }
+  return clean;
+}
+
 function serializeSuggestion(id: string, data: Record<string, unknown>): GiftSuggestion {
   const aiLevel =
     data.aiConflictLevel === 'duplicate' ||
@@ -375,11 +390,13 @@ function serializeSuggestion(id: string, data: Record<string, unknown>): GiftSug
     description: String(data.description || ''),
     productUrl: typeof data.productUrl === 'string' ? data.productUrl : '',
     suggestedBy: String(data.suggestedBy || ''),
-    status: (data.status as SuggestionStatus) || 'PENDING',
-    convertedGiftId: typeof data.convertedGiftId === 'string' ? data.convertedGiftId : null,
+    status: normalizeGiftPlanStatus(data.status) satisfies SuggestionStatus,
     createdAt: toIsoString(data.createdAt),
-    reviewedAt: toIsoString(data.reviewedAt),
-    reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : null,
+    updatedAt: toIsoString(data.updatedAt),
+    receivedAt: toIsoString(data.receivedAt),
+    cancelledAt: toIsoString(data.cancelledAt),
+    thankYouMessage: typeof data.thankYouMessage === 'string' ? data.thankYouMessage : null,
+    thankYouSentAt: toIsoString(data.thankYouSentAt),
     aiConflictLevel: aiLevel,
     aiMatchingGift: typeof data.aiMatchingGift === 'string' ? data.aiMatchingGift : null,
     aiWarningAccepted:
@@ -401,9 +418,12 @@ function serializeReservation(id: string, data: Record<string, unknown>): Reserv
     weddingId: String(data.weddingId || ''),
     giftId: String(data.giftId || ''),
     guestId: String(data.guestId || ''),
-    status: (data.status as ReservationStatus) || 'ACTIVE',
+    status: normalizeGiftPlanStatus(data.status) satisfies ReservationStatus,
     reservedAt: toIsoString(data.reservedAt),
+    receivedAt: toIsoString(data.receivedAt),
     cancelledAt: toIsoString(data.cancelledAt),
+    thankYouMessage: typeof data.thankYouMessage === 'string' ? data.thankYouMessage : null,
+    thankYouSentAt: toIsoString(data.thankYouSentAt),
     aiConflictLevel: aiLevel,
     aiMatchingGift: typeof data.aiMatchingGift === 'string' ? data.aiMatchingGift : null,
     aiWarningAccepted:
@@ -542,6 +562,22 @@ export class Phase2Service {
 
       const currentStatus = String(existing.status || 'AVAILABLE') as GiftStatus;
       const patch: Record<string, unknown> = {};
+      const hasDetailEdit =
+        input.title !== undefined ||
+        input.description !== undefined ||
+        input.category !== undefined ||
+        input.estimatedPrice !== undefined ||
+        input.imageUrl !== undefined ||
+        input.productUrl !== undefined ||
+        input.priority !== undefined;
+
+      if ((currentStatus === 'RESERVED' || currentStatus === 'COMPLETED') && hasDetailEdit) {
+        throw new Phase2Error(
+          409,
+          'GIFT_IS_RESERVED',
+          'A gift planned or received from a guest cannot be edited.',
+        );
+      }
 
       if (input.title !== undefined) {
         patch.title = validateText(
@@ -578,6 +614,8 @@ export class Phase2Service {
         patch.visibility = validateVisibility(input.visibility);
       }
 
+      const now = this.store.now();
+
       if (input.status !== undefined && input.status !== currentStatus) {
         const nextStatus = input.status;
         if (!['AVAILABLE', 'RESERVED', 'COMPLETED', 'UNAVAILABLE'].includes(nextStatus)) {
@@ -587,35 +625,36 @@ export class Phase2Service {
           throw new Phase2Error(
             400,
             'INVALID_STATUS_TRANSITION',
-            'Gifts can only become RESERVED when reserved by a guest.',
+            'Gifts can only become RESERVED when planned by a guest.',
           );
         }
         if (currentStatus === 'RESERVED' && nextStatus !== 'COMPLETED') {
           throw new Phase2Error(
             409,
             'GIFT_IS_RESERVED',
-            'This gift currently has an active guest reservation. Mark it Completed once received, or wait for the guest to cancel.',
+            'This gift is planned by a guest. Tick Received once it arrives, or wait for the guest to change their plan.',
           );
         }
 
-        // When marking a gift COMPLETED, also mark any active reservation as COMPLETED so it can no longer be cancelled.
+        // When marking a gift COMPLETED (Received), also mark any planned reservation as RECEIVED.
         if (nextStatus === 'COMPLETED') {
-          const activeReservations = await tx.queryCollection('reservations', [
+          const giftReservations = await tx.queryCollection('reservations', [
             { field: 'weddingId', op: '==', value: cleanWeddingId },
             { field: 'giftId', op: '==', value: cleanGiftId },
-            { field: 'status', op: '==', value: 'ACTIVE' },
           ]);
-          for (const resDoc of activeReservations) {
-            tx.updateDoc(`reservations/${resDoc.id}`, {
-              status: 'COMPLETED' satisfies ReservationStatus,
-            });
+          for (const resDoc of giftReservations) {
+            if (normalizeGiftPlanStatus(resDoc.data.status) === 'PLANNED_WITH_LOVE') {
+              tx.updateDoc(`reservations/${resDoc.id}`, {
+                status: 'RECEIVED' satisfies ReservationStatus,
+                receivedAt: now,
+              });
+            }
           }
         }
 
         patch.status = nextStatus;
       }
 
-      const now = this.store.now();
       patch.updatedAt = now;
       tx.updateDoc(giftPath, patch);
 
@@ -640,24 +679,27 @@ export class Phase2Service {
         throw new Phase2Error(404, 'GIFT_NOT_FOUND', 'Wishlist gift not found.');
       }
 
-      if (existing.status === 'RESERVED') {
+      if (existing.status === 'RESERVED' || existing.status === 'COMPLETED') {
         throw new Phase2Error(
           409,
           'CANNOT_DELETE_RESERVED_GIFT',
-          'Reserved gifts cannot be deleted while a guest holds an active reservation.',
+          'Gifts planned or received from a guest cannot be deleted.',
         );
       }
 
-      const activeReservations = await tx.queryCollection('reservations', [
+      const giftReservations = await tx.queryCollection('reservations', [
         { field: 'weddingId', op: '==', value: cleanWeddingId },
         { field: 'giftId', op: '==', value: cleanGiftId },
-        { field: 'status', op: '==', value: 'ACTIVE' },
       ]);
-      if (activeReservations.length > 0) {
+      const hasActiveOrReceived = giftReservations.some((r) => {
+        const st = normalizeGiftPlanStatus(r.data.status);
+        return st === 'PLANNED_WITH_LOVE' || st === 'RECEIVED';
+      });
+      if (hasActiveOrReceived) {
         throw new Phase2Error(
           409,
           'CANNOT_DELETE_RESERVED_GIFT',
-          'Reserved gifts cannot be deleted while a guest holds an active reservation.',
+          'Gifts planned or received from a guest cannot be deleted.',
         );
       }
 
@@ -729,88 +771,175 @@ export class Phase2Service {
       .sort((a, b) => compareIsoDesc(a.createdAt, b.createdAt));
   }
 
-  async reviewSuggestion(
+  async markReservationReceived(
+    weddingId: string,
+    reservationId: string,
+    uid: string,
+  ): Promise<ReservationRecord> {
+    const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
+    const cleanReservationId = assertValidId(reservationId, 'Reservation ID');
+    await this.assertCoupleMember(cleanWeddingId, uid);
+
+    const reservationPath = `reservations/${cleanReservationId}`;
+
+    return this.store.runTransaction(async (tx) => {
+      const existing = await tx.getDoc(reservationPath);
+      if (!existing || existing.weddingId !== cleanWeddingId) {
+        throw new Phase2Error(404, 'RESERVATION_NOT_FOUND', 'Gift reservation not found.');
+      }
+
+      const currentStatus = normalizeGiftPlanStatus(existing.status);
+      if (currentStatus === 'CANCELLED') {
+        throw new Phase2Error(
+          409,
+          'RESERVATION_CANCELLED',
+          'This gift plan was cancelled by the guest.',
+        );
+      }
+
+      if (currentStatus === 'RECEIVED') {
+        return serializeReservation(cleanReservationId, existing);
+      }
+
+      const now = this.store.now();
+      const patch: Record<string, unknown> = {
+        status: 'RECEIVED' satisfies ReservationStatus,
+        receivedAt: now,
+      };
+      tx.updateDoc(reservationPath, patch);
+
+      const giftId = String(existing.giftId || '');
+      if (giftId) {
+        const giftPath = `weddings/${cleanWeddingId}/gifts/${giftId}`;
+        const gift = await tx.getDoc(giftPath);
+        if (gift && gift.status !== 'COMPLETED') {
+          tx.updateDoc(giftPath, {
+            status: 'COMPLETED' satisfies GiftStatus,
+            updatedAt: now,
+          });
+        }
+      }
+
+      return serializeReservation(cleanReservationId, { ...existing, ...patch });
+    });
+  }
+
+  async sendReservationThankYou(
+    weddingId: string,
+    reservationId: string,
+    uid: string,
+    message: string,
+  ): Promise<ReservationRecord> {
+    const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
+    const cleanReservationId = assertValidId(reservationId, 'Reservation ID');
+    await this.assertCoupleMember(cleanWeddingId, uid);
+    const validMessage = validatePresetThankYou(message);
+
+    const reservationPath = `reservations/${cleanReservationId}`;
+
+    return this.store.runTransaction(async (tx) => {
+      const existing = await tx.getDoc(reservationPath);
+      if (!existing || existing.weddingId !== cleanWeddingId) {
+        throw new Phase2Error(404, 'RESERVATION_NOT_FOUND', 'Gift reservation not found.');
+      }
+
+      if (normalizeGiftPlanStatus(existing.status) === 'CANCELLED') {
+        throw new Phase2Error(
+          409,
+          'RESERVATION_CANCELLED',
+          'Cannot send a thank-you for a cancelled gift plan.',
+        );
+      }
+
+      const now = this.store.now();
+      const patch: Record<string, unknown> = {
+        thankYouMessage: validMessage,
+        thankYouSentAt: now,
+      };
+      tx.updateDoc(reservationPath, patch);
+
+      return serializeReservation(cleanReservationId, { ...existing, ...patch });
+    });
+  }
+
+  async markSuggestionReceived(
     weddingId: string,
     suggestionId: string,
     uid: string,
-    decision: 'APPROVED' | 'REJECTED',
-  ): Promise<{ suggestion: GiftSuggestion; createdGift: WishlistGift | null }> {
+  ): Promise<GiftSuggestion> {
     const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
     const cleanSuggestionId = assertValidId(suggestionId, 'Suggestion ID');
     await this.assertCoupleMember(cleanWeddingId, uid);
-
-    if (decision !== 'APPROVED' && decision !== 'REJECTED') {
-      throw new Phase2Error(
-        400,
-        'INVALID_DECISION',
-        'Review decision must be APPROVED or REJECTED.',
-      );
-    }
 
     const suggestionPath = `weddings/${cleanWeddingId}/suggestions/${cleanSuggestionId}`;
 
     return this.store.runTransaction(async (tx) => {
       const existing = await tx.getDoc(suggestionPath);
       if (!existing) {
-        throw new Phase2Error(404, 'SUGGESTION_NOT_FOUND', 'Gift suggestion not found.');
+        throw new Phase2Error(404, 'SUGGESTION_NOT_FOUND', 'Guest gift plan not found.');
       }
 
-      if (existing.status !== 'PENDING' || existing.convertedGiftId) {
+      const currentStatus = normalizeGiftPlanStatus(existing.status);
+      if (currentStatus === 'CANCELLED') {
         throw new Phase2Error(
           409,
-          'SUGGESTION_ALREADY_REVIEWED',
-          'This gift suggestion has already been reviewed.',
+          'SUGGESTION_CANCELLED',
+          'This gift plan was cancelled by the guest.',
+        );
+      }
+
+      if (currentStatus === 'RECEIVED') {
+        return serializeSuggestion(cleanSuggestionId, existing);
+      }
+
+      const now = this.store.now();
+      const patch: Record<string, unknown> = {
+        status: 'RECEIVED' satisfies SuggestionStatus,
+        receivedAt: now,
+        updatedAt: now,
+      };
+      tx.updateDoc(suggestionPath, patch);
+
+      return serializeSuggestion(cleanSuggestionId, { ...existing, ...patch });
+    });
+  }
+
+  async sendSuggestionThankYou(
+    weddingId: string,
+    suggestionId: string,
+    uid: string,
+    message: string,
+  ): Promise<GiftSuggestion> {
+    const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
+    const cleanSuggestionId = assertValidId(suggestionId, 'Suggestion ID');
+    await this.assertCoupleMember(cleanWeddingId, uid);
+    const validMessage = validatePresetThankYou(message);
+
+    const suggestionPath = `weddings/${cleanWeddingId}/suggestions/${cleanSuggestionId}`;
+
+    return this.store.runTransaction(async (tx) => {
+      const existing = await tx.getDoc(suggestionPath);
+      if (!existing) {
+        throw new Phase2Error(404, 'SUGGESTION_NOT_FOUND', 'Guest gift plan not found.');
+      }
+
+      if (normalizeGiftPlanStatus(existing.status) === 'CANCELLED') {
+        throw new Phase2Error(
+          409,
+          'SUGGESTION_CANCELLED',
+          'Cannot send a thank-you for a cancelled gift plan.',
         );
       }
 
       const now = this.store.now();
-
-      if (decision === 'REJECTED') {
-        const patch: Record<string, unknown> = {
-          status: 'REJECTED' satisfies SuggestionStatus,
-          reviewedAt: now,
-          reviewedBy: uid,
-        };
-        tx.updateDoc(suggestionPath, patch);
-        return {
-          suggestion: serializeSuggestion(cleanSuggestionId, { ...existing, ...patch }),
-          createdGift: null,
-        };
-      }
-
-      // Atomic approval + conversion into an AVAILABLE wishlist gift.
-      const newGiftId = generateEntityId('GFT');
-      const giftRecord: Record<string, unknown> = {
-        giftId: newGiftId,
-        weddingId: cleanWeddingId,
-        title: String(existing.giftName || '').trim(),
-        description: String(existing.description || '').trim(),
-        category: validateCategory(existing.category),
-        estimatedPrice:
-          typeof existing.estimatedPrice === 'number' ? existing.estimatedPrice : null,
-        imageUrl: '',
-        productUrl: validateOptionalUrl(existing.productUrl, 'Product URL'),
-        priority: 'Medium' satisfies GiftPriority,
-        visibility: 'PUBLIC' satisfies GiftVisibility,
-        status: 'AVAILABLE' satisfies GiftStatus,
-        createdAt: now,
+      const patch: Record<string, unknown> = {
+        thankYouMessage: validMessage,
+        thankYouSentAt: now,
         updatedAt: now,
       };
+      tx.updateDoc(suggestionPath, patch);
 
-      const suggestionPatch: Record<string, unknown> = {
-        status: 'APPROVED' satisfies SuggestionStatus,
-        convertedGiftId: newGiftId,
-        reviewedAt: now,
-        reviewedBy: uid,
-      };
-
-      tx.setDoc(`weddings/${cleanWeddingId}/gifts/${newGiftId}`, giftRecord);
-      tx.updateDoc(suggestionPath, suggestionPatch);
-
-      return {
-        suggestion: serializeSuggestion(cleanSuggestionId, { ...existing, ...suggestionPatch }),
-        createdGift: serializeWishlistGift(newGiftId, giftRecord),
-      };
+      return serializeSuggestion(cleanSuggestionId, { ...existing, ...patch });
     });
   }
 
@@ -940,13 +1069,15 @@ export class Phase2Service {
         );
       }
 
-      const activeReservations = await tx.queryCollection('reservations', [
+      const giftReservations = await tx.queryCollection('reservations', [
         { field: 'weddingId', op: '==', value: cleanWeddingId },
         { field: 'giftId', op: '==', value: cleanGiftId },
-        { field: 'status', op: '==', value: 'ACTIVE' },
       ]);
 
-      if (activeReservations.length > 0) {
+      const hasActivePlan = giftReservations.some(
+        (r) => normalizeGiftPlanStatus(r.data.status) === 'PLANNED_WITH_LOVE',
+      );
+      if (hasActivePlan) {
         throw new Phase2Error(409, 'GIFT_ALREADY_RESERVED', CONFLICT_RESERVATION_MESSAGE);
       }
 
@@ -958,9 +1089,12 @@ export class Phase2Service {
         weddingId: cleanWeddingId,
         giftId: cleanGiftId,
         guestId: uid,
-        status: 'ACTIVE' satisfies ReservationStatus,
+        status: 'PLANNED_WITH_LOVE' satisfies ReservationStatus,
         reservedAt: now,
+        receivedAt: null,
         cancelledAt: null,
+        thankYouMessage: null,
+        thankYouSentAt: null,
         ...sanitizeOptionalAiMetadata(aiDecision, now),
       };
 
@@ -997,23 +1131,24 @@ export class Phase2Service {
         throw new Phase2Error(
           403,
           'FORBIDDEN_CANCELLATION',
-          'You can only cancel your own gift reservations.',
+          'You can only cancel your own gift plans.',
         );
       }
 
-      if (reservation.status === 'COMPLETED') {
+      const currentStatus = normalizeGiftPlanStatus(reservation.status);
+      if (currentStatus === 'RECEIVED') {
         throw new Phase2Error(
           409,
           'RESERVATION_COMPLETED',
-          'Completed gift reservations cannot be cancelled.',
+          'This gift has already been marked as received and cannot be cancelled.',
         );
       }
 
-      if (reservation.status !== 'ACTIVE') {
+      if (currentStatus !== 'PLANNED_WITH_LOVE') {
         throw new Phase2Error(
           409,
           'RESERVATION_ALREADY_CANCELLED',
-          'This reservation has already been cancelled.',
+          'This gift plan has already been cancelled.',
         );
       }
 
@@ -1074,7 +1209,10 @@ export class Phase2Service {
           giftId: base.giftId,
           status: base.status,
           reservedAt: base.reservedAt ?? null,
+          receivedAt: base.receivedAt ?? null,
           cancelledAt: base.cancelledAt ?? null,
+          thankYouMessage: base.thankYouMessage ?? null,
+          thankYouSentAt: base.thankYouSentAt ?? null,
           giftTitle: typeof gift?.title === 'string' ? gift.title : 'Wishlist Gift',
           giftCategory: typeof gift?.category === 'string' ? gift.category : 'Other',
           giftEstimatedPrice:
@@ -1125,15 +1263,158 @@ export class Phase2Service {
       description,
       productUrl,
       suggestedBy: uid,
-      status: 'PENDING' satisfies SuggestionStatus,
-      convertedGiftId: null,
+      status: 'PLANNED_WITH_LOVE' satisfies SuggestionStatus,
       createdAt: now,
-      reviewedAt: null,
-      reviewedBy: null,
+      updatedAt: now,
+      receivedAt: null,
+      cancelledAt: null,
+      thankYouMessage: null,
+      thankYouSentAt: null,
       ...sanitizeOptionalAiMetadata(input, now),
     };
 
     await this.store.setDoc(`weddings/${cleanWeddingId}/suggestions/${suggestionId}`, record);
     return serializeSuggestion(suggestionId, record);
+  }
+
+  async getGuestSuggestions(weddingId: string, uid: string): Promise<GiftSuggestion[]> {
+    const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
+    await this.assertJoinedGuest(cleanWeddingId, uid);
+
+    const docs = await this.store.queryCollection(`weddings/${cleanWeddingId}/suggestions`, [
+      { field: 'suggestedBy', op: '==', value: uid },
+    ]);
+
+    return docs
+      .map((doc) => serializeSuggestion(doc.id, doc.data))
+      .sort((a, b) => compareIsoDesc(a.createdAt, b.createdAt));
+  }
+
+  async updateGuestSuggestion(
+    weddingId: string,
+    suggestionId: string,
+    uid: string,
+    input: UpdateSuggestionInput,
+  ): Promise<GiftSuggestion> {
+    const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
+    const cleanSuggestionId = assertValidId(suggestionId, 'Suggestion ID');
+    await this.assertJoinedGuest(cleanWeddingId, uid);
+
+    const suggestionPath = `weddings/${cleanWeddingId}/suggestions/${cleanSuggestionId}`;
+
+    return this.store.runTransaction(async (tx) => {
+      const existing = await tx.getDoc(suggestionPath);
+      if (!existing) {
+        throw new Phase2Error(404, 'SUGGESTION_NOT_FOUND', 'Gift plan not found.');
+      }
+
+      if (existing.suggestedBy !== uid) {
+        throw new Phase2Error(
+          403,
+          'FORBIDDEN_EDIT',
+          'You can only edit your own gift plans.',
+        );
+      }
+
+      const currentStatus = normalizeGiftPlanStatus(existing.status);
+      if (currentStatus === 'RECEIVED') {
+        throw new Phase2Error(
+          409,
+          'GIFT_ALREADY_RECEIVED',
+          'This gift has already been marked as received and can no longer be changed.',
+        );
+      }
+      if (currentStatus !== 'PLANNED_WITH_LOVE') {
+        throw new Phase2Error(
+          409,
+          'SUGGESTION_CANCELLED',
+          'Cancelled gift plans cannot be edited.',
+        );
+      }
+
+      const patch: Record<string, unknown> = {};
+      if (input.giftName !== undefined) {
+        patch.giftName = validateText(
+          input.giftName,
+          'Gift name',
+          VALIDATION_RULES.GIFT_TITLE_MIN,
+          VALIDATION_RULES.GIFT_TITLE_MAX,
+        );
+      }
+      if (input.category !== undefined) {
+        patch.category = validateCategory(input.category);
+      }
+      if (input.estimatedPrice !== undefined) {
+        patch.estimatedPrice = validateEstimatedPrice(input.estimatedPrice);
+      }
+      if (input.description !== undefined) {
+        patch.description = validateText(
+          input.description,
+          'Description',
+          0,
+          VALIDATION_RULES.GIFT_DESCRIPTION_MAX,
+        );
+      }
+      if (input.productUrl !== undefined) {
+        patch.productUrl = validateOptionalUrl(input.productUrl, 'Product URL');
+      }
+
+      patch.updatedAt = this.store.now();
+      tx.updateDoc(suggestionPath, patch);
+
+      return serializeSuggestion(cleanSuggestionId, { ...existing, ...patch });
+    });
+  }
+
+  async cancelGuestSuggestion(
+    weddingId: string,
+    suggestionId: string,
+    uid: string,
+  ): Promise<{ cancelled: true; suggestionId: string }> {
+    const cleanWeddingId = assertValidId(weddingId, 'Wedding ID');
+    const cleanSuggestionId = assertValidId(suggestionId, 'Suggestion ID');
+    await this.assertJoinedGuest(cleanWeddingId, uid);
+
+    const suggestionPath = `weddings/${cleanWeddingId}/suggestions/${cleanSuggestionId}`;
+
+    return this.store.runTransaction(async (tx) => {
+      const existing = await tx.getDoc(suggestionPath);
+      if (!existing) {
+        throw new Phase2Error(404, 'SUGGESTION_NOT_FOUND', 'Gift plan not found.');
+      }
+
+      if (existing.suggestedBy !== uid) {
+        throw new Phase2Error(
+          403,
+          'FORBIDDEN_CANCELLATION',
+          'You can only cancel your own gift plans.',
+        );
+      }
+
+      const currentStatus = normalizeGiftPlanStatus(existing.status);
+      if (currentStatus === 'RECEIVED') {
+        throw new Phase2Error(
+          409,
+          'GIFT_ALREADY_RECEIVED',
+          'This gift has already been marked as received and cannot be cancelled.',
+        );
+      }
+      if (currentStatus !== 'PLANNED_WITH_LOVE') {
+        throw new Phase2Error(
+          409,
+          'SUGGESTION_ALREADY_CANCELLED',
+          'This gift plan has already been cancelled.',
+        );
+      }
+
+      const now = this.store.now();
+      tx.updateDoc(suggestionPath, {
+        status: 'CANCELLED' satisfies SuggestionStatus,
+        cancelledAt: now,
+        updatedAt: now,
+      });
+
+      return { cancelled: true, suggestionId: cleanSuggestionId };
+    });
   }
 }

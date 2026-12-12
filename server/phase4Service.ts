@@ -1,9 +1,16 @@
 import crypto from 'node:crypto';
 import {
+  CONTRIBUTION_STATUS_LABELS,
   DREAM_FUND_CATEGORIES,
   VALIDATION_RULES,
   isSafeHttpUrl,
   maskTransactionReference,
+  normalizeContributionStatus,
+  normalizeGiftPlanStatus,
+  normalizeGiftPrivacySettings,
+  type BulkConfirmContributionsResult,
+  type ChandloBookResponse,
+  type CollectiveFundProgressSummary,
   type ContributionStatus,
   type CoupleContributionView,
   type CreateContributionInput,
@@ -14,6 +21,7 @@ import {
   type DreamFundCategory,
   type DreamFundStatus,
   type DreamFundsResponse,
+  type GiftPrivacySettings,
   type GuestContributionView,
   type UnifiedDashboardData,
   type UpdateDreamFundInput,
@@ -27,6 +35,69 @@ export type ContributionStatusFilter = 'ALL' | ContributionStatus;
 export interface CoupleReportPayload {
   dashboard: UnifiedDashboardData;
   contributions: CoupleContributionView[];
+}
+
+export interface GuestContributionReceiptPayload {
+  generatedAt: string;
+  wedding: {
+    weddingId: string;
+    partner1Name: string;
+    partner2Name: string;
+    weddingDate: string;
+  };
+  guestName: string;
+  contribution: GuestContributionView;
+}
+
+export type ChandloBookReportPayload = ChandloBookResponse;
+
+function escapeCsvCell(raw: string | number | null | undefined): string {
+  const str = String(raw ?? '');
+  // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  if (/[",\r\n]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  }
+  return neutralized;
+}
+
+export function generateChandloBookCsv(payload: ChandloBookReportPayload): string {
+  const headers = [
+    'Guest Name',
+    'Village / City',
+    'Amount (INR)',
+    'Occasion',
+    'Dream Fund',
+    'Blessing',
+    'Transaction Reference (UTR)',
+    'Confirmed Date',
+  ];
+
+  const rows: string[] = [headers.map(escapeCsvCell).join(',')];
+  for (const entry of payload.entries) {
+    const confirmedDate = entry.confirmedAt
+      ? new Date(entry.confirmedAt).toISOString().slice(0, 10)
+      : entry.submittedAt
+        ? new Date(entry.submittedAt).toISOString().slice(0, 10)
+        : '';
+    rows.push(
+      [
+        entry.guestName,
+        entry.village || '',
+        formatUpiAmount(entry.amount),
+        entry.occasion || 'Wedding',
+        entry.fundTitle,
+        entry.blessing || '',
+        entry.transactionReference || '',
+        confirmedDate,
+      ]
+        .map(escapeCsvCell)
+        .join(','),
+    );
+  }
+
+  // UTF-8 BOM ensures Excel opens Indian scripts and currency cleanly
+  return `\uFEFF${rows.join('\r\n')}\r\n`;
 }
 
 export interface GuestSafeSummaryPayload {
@@ -44,6 +115,7 @@ export interface GuestSafeSummaryPayload {
     hideReservedGifts: boolean;
   };
   shagunSummary: {
+    collectiveProgressEnabled: boolean;
     dreamFundCount: number;
     totalGoalAmount: number;
     totalConfirmedAmount: number;
@@ -257,6 +329,7 @@ function serializeGuestContribution(
   id: string,
   data: Record<string, unknown>,
   fundTitle: string,
+  fundCategory = 'Custom Goal',
 ): GuestContributionView {
   const rawUtr =
     typeof data.transactionReference === 'string' && data.transactionReference.trim().length > 0
@@ -268,18 +341,27 @@ function serializeGuestContribution(
     weddingId: String(data.weddingId || ''),
     fundId: String(data.fundId || ''),
     fundTitle,
+    fundCategory,
     amount: roundInr(typeof data.amount === 'number' ? data.amount : 0),
     blessing: String(data.blessing || ''),
+    village: typeof data.village === 'string' ? data.village.trim() : '',
+    occasion:
+      typeof data.occasion === 'string' && data.occasion.trim().length > 0
+        ? data.occasion.trim()
+        : 'Wedding',
+    isAnonymous: data.isAnonymous === true,
+    groupGiftId:
+      typeof data.groupGiftId === 'string' && data.groupGiftId.trim().length > 0
+        ? data.groupGiftId.trim()
+        : null,
     paymentReference: String(data.paymentReference || ''),
+    transactionReference: rawUtr,
     transactionReferenceMasked: maskTransactionReference(rawUtr),
     hasTransactionReference: Boolean(rawUtr),
-    status: (data.status === 'CONFIRMED' || data.status === 'REJECTED'
-      ? data.status
-      : 'PENDING') as ContributionStatus,
+    status: normalizeContributionStatus(data.status),
     submittedAt: toIsoString(data.submittedAt),
     confirmedAt: toIsoString(data.confirmedAt),
-    rejectedAt: toIsoString(data.rejectedAt),
-    rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : null,
+    recheckRequestedAt: toIsoString(data.recheckRequestedAt ?? data.rejectedAt),
   };
 }
 
@@ -300,20 +382,32 @@ function serializeCoupleContribution(
     fundCategory,
     amount: roundInr(typeof data.amount === 'number' ? data.amount : 0),
     blessing: String(data.blessing || ''),
+    village: typeof data.village === 'string' ? data.village.trim() : '',
+    occasion:
+      typeof data.occasion === 'string' && data.occasion.trim().length > 0
+        ? data.occasion.trim()
+        : 'Wedding',
+    isAnonymous: data.isAnonymous === true,
+    groupGiftId:
+      typeof data.groupGiftId === 'string' && data.groupGiftId.trim().length > 0
+        ? data.groupGiftId.trim()
+        : null,
     paymentReference: String(data.paymentReference || ''),
     transactionReference:
       typeof data.transactionReference === 'string' && data.transactionReference.trim().length > 0
         ? data.transactionReference.trim()
         : null,
-    status: (data.status === 'CONFIRMED' || data.status === 'REJECTED'
-      ? data.status
-      : 'PENDING') as ContributionStatus,
+    status: normalizeContributionStatus(data.status),
     submittedAt: toIsoString(data.submittedAt),
     confirmedAt: toIsoString(data.confirmedAt),
     confirmedBy: typeof data.confirmedBy === 'string' ? data.confirmedBy : null,
-    rejectedAt: toIsoString(data.rejectedAt),
-    rejectedBy: typeof data.rejectedBy === 'string' ? data.rejectedBy : null,
-    rejectionReason: typeof data.rejectionReason === 'string' ? data.rejectionReason : null,
+    recheckRequestedAt: toIsoString(data.recheckRequestedAt ?? data.rejectedAt),
+    recheckRequestedBy:
+      typeof data.recheckRequestedBy === 'string'
+        ? data.recheckRequestedBy
+        : typeof data.rejectedBy === 'string'
+          ? data.rejectedBy
+          : null,
   };
 }
 
@@ -531,9 +625,111 @@ export class Phase4Service {
     return serializeDreamFund(fundId, record);
   }
 
+  // ==========================================================================
+  // Gift Privacy Settings & Collective Fund Progress (Feature 2)
+  // ==========================================================================
+
+  async getPrivacySettings(weddingId: string, uid: string): Promise<GiftPrivacySettings> {
+    const cleanWeddingId = assertValidWeddingId(weddingId);
+    const { wedding } = await this.assertGuestOrCoupleMember(cleanWeddingId, uid);
+    return normalizeGiftPrivacySettings(wedding.privacySettings);
+  }
+
+  async updatePrivacySettings(
+    weddingId: string,
+    coupleUid: string,
+    input: Partial<GiftPrivacySettings>,
+  ): Promise<GiftPrivacySettings> {
+    const cleanWeddingId = assertValidWeddingId(weddingId);
+    const wedding = await this.assertCoupleMember(cleanWeddingId, coupleUid);
+    const current = normalizeGiftPrivacySettings(wedding.privacySettings);
+
+    // Cross-guest financial isolation is a strict platform invariant and cannot be disabled.
+    const nextSettings: GiftPrivacySettings = {
+      hideIndividualAmounts: true,
+      hideContributorIdentities:
+        typeof input.hideContributorIdentities === 'boolean'
+          ? input.hideContributorIdentities
+          : current.hideContributorIdentities,
+      disableRankings: true,
+      anonymousGiftingEnabled:
+        typeof input.anonymousGiftingEnabled === 'boolean'
+          ? input.anonymousGiftingEnabled
+          : current.anonymousGiftingEnabled,
+      collectiveProgressEnabled:
+        typeof input.collectiveProgressEnabled === 'boolean'
+          ? input.collectiveProgressEnabled
+          : current.collectiveProgressEnabled,
+      guestsViewOwnOnly: true,
+      updatedAt: toIsoString(this.store.now()) || new Date().toISOString(),
+    };
+
+    await this.store.updateDoc(`weddings/${cleanWeddingId}`, {
+      privacySettings: nextSettings,
+      updatedAt: this.store.now(),
+    });
+
+    return nextSettings;
+  }
+
+  async getCollectiveFundProgress(
+    weddingId: string,
+    uid: string,
+  ): Promise<CollectiveFundProgressSummary> {
+    const cleanWeddingId = assertValidWeddingId(weddingId);
+    const { wedding, role } = await this.assertGuestOrCoupleMember(cleanWeddingId, uid);
+    const privacySettings = normalizeGiftPrivacySettings(wedding.privacySettings);
+
+    if (role === 'guest' && !privacySettings.collectiveProgressEnabled) {
+      return {
+        collectiveProgressEnabled: false,
+        totalGoalAmount: 0,
+        totalConfirmedAmount: 0,
+        confirmedContributionCount: 0,
+        overallProgressPercent: 0,
+        funds: [],
+      };
+    }
+
+    const fundDocs = await this.store.queryCollection(`weddings/${cleanWeddingId}/dreamFunds`);
+    const visibleFunds = fundDocs
+      .map((f) => serializeDreamFund(f.id, f.data))
+      .filter((f) => role === 'couple' || f.status === 'ACTIVE' || f.status === 'CLOSED')
+      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+
+    const totalGoalAmount = roundInr(visibleFunds.reduce((sum, f) => sum + f.goalAmount, 0));
+    const totalConfirmedAmount = roundInr(
+      visibleFunds.reduce((sum, f) => sum + f.confirmedTotal, 0),
+    );
+    const confirmedContributionCount = visibleFunds.reduce(
+      (sum, f) => sum + f.confirmedCount,
+      0,
+    );
+
+    return {
+      collectiveProgressEnabled: privacySettings.collectiveProgressEnabled,
+      totalGoalAmount,
+      totalConfirmedAmount,
+      confirmedContributionCount,
+      overallProgressPercent: computeProgressPercent(totalConfirmedAmount, totalGoalAmount),
+      funds: visibleFunds.map((f) => ({
+        fundId: f.fundId,
+        title: f.title,
+        category: f.category,
+        goalAmount: f.goalAmount,
+        confirmedTotal: f.confirmedTotal,
+        confirmedCount: f.confirmedCount,
+        progressPercent: f.progressPercent,
+        remainingAmount: f.remainingAmount,
+        status: f.status,
+      })),
+    };
+  }
+
   async getDreamFunds(weddingId: string, uid: string): Promise<DreamFundsResponse> {
     const cleanWeddingId = assertValidWeddingId(weddingId);
     const { wedding, role } = await this.assertGuestOrCoupleMember(cleanWeddingId, uid);
+    const privacySettings = normalizeGiftPrivacySettings(wedding.privacySettings);
 
     const fundDocs = await this.store.queryCollection(`weddings/${cleanWeddingId}/dreamFunds`);
     const allFunds = fundDocs
@@ -544,12 +740,25 @@ export class Phase4Service {
     const visibleFunds =
       role === 'couple'
         ? allFunds
-        : allFunds.filter((fund) => fund.status === 'ACTIVE' || fund.status === 'CLOSED');
+        : allFunds
+            .filter((fund) => fund.status === 'ACTIVE' || fund.status === 'CLOSED')
+            .map((fund) =>
+              privacySettings.collectiveProgressEnabled
+                ? fund
+                : {
+                    ...fund,
+                    confirmedTotal: 0,
+                    confirmedCount: 0,
+                    progressPercent: 0,
+                    remainingAmount: fund.goalAmount,
+                  },
+            );
 
     return {
       funds: visibleFunds,
       upi: this.buildPublicUpiInfo(wedding),
       role,
+      privacySettings,
     };
   }
 
@@ -718,7 +927,22 @@ export class Phase4Service {
   ): Promise<CreatedContributionResponse> {
     const cleanWeddingId = assertValidWeddingId(weddingId);
     const cleanFundId = assertValidDocId(fundId, 'Dream Fund ID');
-    const { wedding } = await this.assertJoinedGuest(cleanWeddingId, guestUid);
+    const { wedding } = await this.assertGuestOrCoupleMember(cleanWeddingId, guestUid);
+    // For standard guests, confirm guest registration; couple members may also contribute to group gifts.
+    const isCouple = isWeddingMemberDoc(wedding, guestUid);
+    if (!isCouple) {
+      await this.assertJoinedGuest(cleanWeddingId, guestUid);
+    }
+
+    const privacySettings = normalizeGiftPrivacySettings(wedding.privacySettings);
+    const isAnonymous = input.isAnonymous === true;
+    if (isAnonymous && !privacySettings.anonymousGiftingEnabled) {
+      throw new Phase2Error(
+        403,
+        'ANONYMOUS_GIFTING_DISABLED',
+        'Anonymous gifting is currently disabled by the couple.',
+      );
+    }
 
     const upiInfo = this.buildPublicUpiInfo(wedding);
     if (!upiInfo.upiConfigured || !upiInfo.upiId) {
@@ -750,6 +974,37 @@ export class Phase4Service {
       );
     }
 
+    let cleanGroupGiftId: string | null = null;
+    if (typeof input.groupGiftId === 'string' && input.groupGiftId.trim()) {
+      cleanGroupGiftId = assertValidDocId(input.groupGiftId, 'Group Gift ID');
+      const groupGiftDoc = await this.store.getDoc(
+        `weddings/${cleanWeddingId}/groupGifts/${cleanGroupGiftId}`,
+      );
+      if (!groupGiftDoc || groupGiftDoc.weddingId !== cleanWeddingId) {
+        throw new Phase2Error(404, 'GROUP_GIFT_NOT_FOUND', 'Associated Group Gift proposal was not found.');
+      }
+      const participantDoc = await this.store.getDoc(
+        `weddings/${cleanWeddingId}/groupGifts/${cleanGroupGiftId}/participants/${guestUid}`,
+      );
+      if (!participantDoc || participantDoc.invitationStatus !== 'ACCEPTED') {
+        throw new Phase2Error(
+          403,
+          'GROUP_GIFT_PARTICIPATION_REQUIRED',
+          'You must accept this group gift invitation before recording a payment for it.',
+        );
+      }
+      if (
+        participantDoc.paymentStatus === 'AWAITING_PAYMENT_CHECK' ||
+        participantDoc.paymentStatus === 'RECEIVED_WITH_LOVE'
+      ) {
+        throw new Phase2Error(
+          409,
+          'DUPLICATE_GROUP_GIFT_PAYMENT',
+          'You already have an active or confirmed payment recorded for this group gift.',
+        );
+      }
+    }
+
     const amount = validatePositiveInrAmount(
       input.amount,
       VALIDATION_RULES.CONTRIBUTION_MIN_INR,
@@ -766,10 +1021,49 @@ export class Phase4Service {
       );
     }
 
+    const village = typeof input.village === 'string' ? input.village.trim() : '';
+    if (village.length > VALIDATION_RULES.CHANDLO_VILLAGE_MAX) {
+      throw new Phase2Error(
+        400,
+        'INVALID_VILLAGE',
+        `Village / city must be at most ${VALIDATION_RULES.CHANDLO_VILLAGE_MAX} characters.`,
+      );
+    }
+
+    const rawOccasion = typeof input.occasion === 'string' ? input.occasion.trim() : '';
+    if (rawOccasion.length > VALIDATION_RULES.CHANDLO_OCCASION_MAX) {
+      throw new Phase2Error(
+        400,
+        'INVALID_OCCASION',
+        `Occasion must be at most ${VALIDATION_RULES.CHANDLO_OCCASION_MAX} characters.`,
+      );
+    }
+    const occasion = rawOccasion || 'Wedding';
+
+    let initialUtr: string | null = null;
+    let initialUtrNormalized: string | null = null;
+    if (typeof input.transactionReference === 'string' && input.transactionReference.trim()) {
+      const cleanRef = input.transactionReference.trim();
+      if (
+        cleanRef.length < VALIDATION_RULES.UTR_MIN ||
+        cleanRef.length > VALIDATION_RULES.UTR_MAX ||
+        !VALIDATION_RULES.UTR_PATTERN.test(cleanRef)
+      ) {
+        throw new Phase2Error(
+          400,
+          'INVALID_TRANSACTION_REFERENCE',
+          `Please enter a valid UPI Transaction Reference / UTR (${VALIDATION_RULES.UTR_MIN}–${VALIDATION_RULES.UTR_MAX} alphanumeric characters).`,
+        );
+      }
+      initialUtr = cleanRef;
+      initialUtrNormalized = cleanRef.toUpperCase();
+    }
+
     const contributionId = generateDocId('shg');
     const paymentReference = generatePaymentReference(cleanWeddingId);
     const now = this.store.now();
     const fundTitle = String(fundDoc.title || 'Dream Fund');
+    const fundCategory = String(fundDoc.category || 'Custom Goal');
 
     const record: Record<string, unknown> = {
       contributionId,
@@ -778,22 +1072,70 @@ export class Phase4Service {
       guestId: guestUid,
       amount,
       blessing,
+      village,
+      occasion,
+      isAnonymous,
+      groupGiftId: cleanGroupGiftId,
       paymentReference,
-      transactionReference: null,
-      transactionReferenceNormalized: null,
-      status: 'PENDING' as ContributionStatus,
+      transactionReference: initialUtr,
+      transactionReferenceNormalized: initialUtrNormalized,
+      status: 'AWAITING_PAYMENT_CHECK' as ContributionStatus,
       submittedAt: now,
       confirmedAt: null,
       confirmedBy: null,
-      rejectedAt: null,
-      rejectedBy: null,
-      rejectionReason: null,
+      recheckRequestedAt: null,
+      recheckRequestedBy: null,
     };
 
-    await this.store.setDoc(
-      `weddings/${cleanWeddingId}/contributions/${contributionId}`,
-      record,
-    );
+    if (initialUtrNormalized || cleanGroupGiftId) {
+      await this.store.runTransaction(async (tx) => {
+        if (initialUtrNormalized) {
+          const existingMatches = await tx.queryCollection(
+            `weddings/${cleanWeddingId}/contributions`,
+            [{ field: 'transactionReferenceNormalized', op: '==', value: initialUtrNormalized }],
+          );
+          if (existingMatches.length > 0) {
+            throw new Phase2Error(
+              409,
+              'DUPLICATE_TRANSACTION_REFERENCE',
+              'This UPI transaction reference has already been submitted. Please check your UTR number.',
+            );
+          }
+        }
+        if (cleanGroupGiftId) {
+          const participantPath = `weddings/${cleanWeddingId}/groupGifts/${cleanGroupGiftId}/participants/${guestUid}`;
+          const participant = await tx.getDoc(participantPath);
+          if (!participant || participant.invitationStatus !== 'ACCEPTED') {
+            throw new Phase2Error(
+              403,
+              'GROUP_GIFT_PARTICIPATION_REQUIRED',
+              'You must accept this group gift invitation before recording a payment for it.',
+            );
+          }
+          if (
+            participant.paymentStatus === 'AWAITING_PAYMENT_CHECK' ||
+            participant.paymentStatus === 'RECEIVED_WITH_LOVE'
+          ) {
+            throw new Phase2Error(
+              409,
+              'DUPLICATE_GROUP_GIFT_PAYMENT',
+              'You already have an active or confirmed payment recorded for this group gift.',
+            );
+          }
+          tx.updateDoc(participantPath, {
+            linkedContributionId: contributionId,
+            paymentStatus: 'AWAITING_PAYMENT_CHECK',
+            updatedAt: now,
+          });
+        }
+        tx.setDoc(`weddings/${cleanWeddingId}/contributions/${contributionId}`, record);
+      });
+    } else {
+      await this.store.setDoc(
+        `weddings/${cleanWeddingId}/contributions/${contributionId}`,
+        record,
+      );
+    }
 
     const paymentNote = `Shagun - ${fundTitle}`.slice(0, 60);
     const upiUri = buildUpiPaymentUri({
@@ -805,7 +1147,7 @@ export class Phase4Service {
     });
 
     return {
-      contribution: serializeGuestContribution(contributionId, record, fundTitle),
+      contribution: serializeGuestContribution(contributionId, record, fundTitle, fundCategory),
       payment: {
         upiUri,
         upiId: upiInfo.upiId,
@@ -827,7 +1169,7 @@ export class Phase4Service {
   ): Promise<GuestContributionView> {
     const cleanWeddingId = assertValidWeddingId(weddingId);
     const cleanContributionId = assertValidDocId(contributionId, 'Contribution ID');
-    await this.assertJoinedGuest(cleanWeddingId, guestUid);
+    await this.assertGuestOrCoupleMember(cleanWeddingId, guestUid);
 
     const cleanRef = typeof rawReference === 'string' ? rawReference.trim() : '';
     if (
@@ -855,30 +1197,31 @@ export class Phase4Service {
         throw new Phase2Error(
           403,
           'FORBIDDEN_CONTRIBUTION_ACCESS',
-          'You can only submit a transaction reference for your own contribution.',
+          'You can only update the transaction reference for your own contribution.',
         );
       }
 
-      if (existing.status !== 'PENDING') {
+      const currentStatus = normalizeContributionStatus(existing.status);
+      if (currentStatus === 'RECEIVED_WITH_LOVE') {
         throw new Phase2Error(
           409,
-          'CONTRIBUTION_ALREADY_PROCESSED',
-          'This contribution has already been reviewed by the couple.',
+          'CONTRIBUTION_ALREADY_CONFIRMED',
+          'This contribution has already been confirmed by the couple and can no longer be edited.',
         );
       }
-
-      if (
-        typeof existing.transactionReference === 'string' &&
-        existing.transactionReference.trim().length > 0
-      ) {
+      const existingRef =
+        typeof existing.transactionReference === 'string'
+          ? existing.transactionReference.trim()
+          : '';
+      if (currentStatus === 'AWAITING_PAYMENT_CHECK' && existingRef.length > 0) {
         throw new Phase2Error(
           409,
           'REFERENCE_ALREADY_SUBMITTED',
-          'A transaction reference has already been submitted for this contribution.',
+          'Your UPI reference is currently awaiting payment check. You can edit it if the couple asks you to recheck.',
         );
       }
 
-      // Check for duplicate UTR across the entire wedding
+      // Check for duplicate UTR across other contributions in the same wedding
       const existingMatches = await tx.queryCollection(
         `weddings/${cleanWeddingId}/contributions`,
         [{ field: 'transactionReferenceNormalized', op: '==', value: normalizedRef }],
@@ -895,12 +1238,22 @@ export class Phase4Service {
       const patch = {
         transactionReference: cleanRef,
         transactionReferenceNormalized: normalizedRef,
-        // Status strictly remains PENDING until couple verifies in their UPI/bank app
-        status: 'PENDING' as ContributionStatus,
+        // Always returns to AWAITING_PAYMENT_CHECK (never self-confirms and never changes amount)
+        status: 'AWAITING_PAYMENT_CHECK' as ContributionStatus,
         submittedAt: now,
       };
 
       tx.updateDoc(contributionPath, patch);
+      if (typeof existing.groupGiftId === 'string' && existing.groupGiftId.trim()) {
+        const participantPath = `weddings/${cleanWeddingId}/groupGifts/${existing.groupGiftId.trim()}/participants/${guestUid}`;
+        const participantDoc = await tx.getDoc(participantPath);
+        if (participantDoc) {
+          tx.updateDoc(participantPath, {
+            paymentStatus: 'AWAITING_PAYMENT_CHECK',
+            updatedAt: now,
+          });
+        }
+      }
       return { ...existing, ...patch } as Record<string, unknown>;
     });
 
@@ -909,8 +1262,9 @@ export class Phase4Service {
       ? await this.store.getDoc(`weddings/${cleanWeddingId}/dreamFunds/${fundId}`)
       : null;
     const fundTitle = typeof fundDoc?.title === 'string' ? fundDoc.title : 'Dream Fund';
+    const fundCategory = typeof fundDoc?.category === 'string' ? fundDoc.category : 'Custom Goal';
 
-    return serializeGuestContribution(cleanContributionId, updatedRecord, fundTitle);
+    return serializeGuestContribution(cleanContributionId, updatedRecord, fundTitle, fundCategory);
   }
 
   async getGuestContributions(
@@ -927,24 +1281,80 @@ export class Phase4Service {
       this.store.queryCollection(`weddings/${cleanWeddingId}/dreamFunds`),
     ]);
 
-    const fundTitleById = new Map<string, string>();
+    const fundById = new Map<string, { title: string; category: string }>();
     for (const f of fundDocs) {
-      fundTitleById.set(f.id, String(f.data.title || 'Dream Fund'));
+      fundById.set(f.id, {
+        title: String(f.data.title || 'Dream Fund'),
+        category: String(f.data.category || 'Custom Goal'),
+      });
     }
 
     return contributionDocs
-      .map((doc) =>
-        serializeGuestContribution(
+      .map((doc) => {
+        const fundInfo = fundById.get(String(doc.data.fundId || ''));
+        return serializeGuestContribution(
           doc.id,
           doc.data,
-          fundTitleById.get(String(doc.data.fundId || '')) || 'Dream Fund',
-        ),
-      )
+          fundInfo?.title || 'Dream Fund',
+          fundInfo?.category || 'Custom Goal',
+        );
+      })
       .sort((a, b) => toMillis(b.submittedAt) - toMillis(a.submittedAt));
   }
 
+  async buildGuestContributionReceiptPayload(
+    weddingId: string,
+    contributionId: string,
+    guestUid: string,
+  ): Promise<GuestContributionReceiptPayload> {
+    const cleanWeddingId = assertValidWeddingId(weddingId);
+    const cleanContributionId = assertValidDocId(contributionId, 'Contribution ID');
+    const { wedding } = await this.assertGuestOrCoupleMember(cleanWeddingId, guestUid);
+
+    const contributionPath = `weddings/${cleanWeddingId}/contributions/${cleanContributionId}`;
+    const existing = await this.store.getDoc(contributionPath);
+    if (!existing || existing.weddingId !== cleanWeddingId) {
+      throw new Phase2Error(404, 'CONTRIBUTION_NOT_FOUND', 'Contribution record not found.');
+    }
+
+    if (existing.guestId !== guestUid) {
+      throw new Phase2Error(
+        403,
+        'FORBIDDEN_CONTRIBUTION_ACCESS',
+        'You can only download a receipt for your own Shagun contribution.',
+      );
+    }
+
+    const fundId = String(existing.fundId || '');
+    const [fundDoc, guestDoc] = await Promise.all([
+      fundId ? this.store.getDoc(`weddings/${cleanWeddingId}/dreamFunds/${fundId}`) : null,
+      this.store.getDoc(`weddings/${cleanWeddingId}/guests/${guestUid}`),
+    ]);
+
+    const fundTitle = typeof fundDoc?.title === 'string' ? fundDoc.title : 'Dream Fund';
+    const fundCategory = typeof fundDoc?.category === 'string' ? fundDoc.category : 'Custom Goal';
+    const guestName = typeof guestDoc?.guestName === 'string' ? guestDoc.guestName : 'Wedding Guest';
+
+    return {
+      generatedAt: toIsoString(this.store.now()) || new Date().toISOString(),
+      wedding: {
+        weddingId: cleanWeddingId,
+        partner1Name: String(wedding.partner1Name || ''),
+        partner2Name: String(wedding.partner2Name || ''),
+        weddingDate: String(wedding.weddingDate || ''),
+      },
+      guestName,
+      contribution: serializeGuestContribution(
+        cleanContributionId,
+        existing,
+        fundTitle,
+        fundCategory,
+      ),
+    };
+  }
+
   // ==========================================================================
-  // Couple Contribution Verification (Confirm / Reject)
+  // Couple Contribution Payment Check (Payment received / Can't find / Bulk)
   // ==========================================================================
 
   async getCoupleContributions(
@@ -991,9 +1401,9 @@ export class Phase4Service {
 
     const statusFilter = options?.status;
     if (
-      statusFilter === 'PENDING' ||
-      statusFilter === 'CONFIRMED' ||
-      statusFilter === 'REJECTED'
+      statusFilter === 'AWAITING_PAYMENT_CHECK' ||
+      statusFilter === 'RECEIVED_WITH_LOVE' ||
+      statusFilter === 'PLEASE_RECHECK'
     ) {
       items = items.filter((item) => item.status === statusFilter);
     }
@@ -1026,25 +1436,19 @@ export class Phase4Service {
         throw new Phase2Error(404, 'CONTRIBUTION_NOT_FOUND', 'Contribution record not found.');
       }
 
-      if (existing.status === 'CONFIRMED') {
+      const currentStatus = normalizeContributionStatus(existing.status);
+      if (currentStatus === 'RECEIVED_WITH_LOVE') {
         throw new Phase2Error(
           409,
           'CONTRIBUTION_ALREADY_CONFIRMED',
           'This contribution has already been confirmed and counted.',
         );
       }
-      if (existing.status === 'REJECTED') {
+      if (currentStatus !== 'AWAITING_PAYMENT_CHECK') {
         throw new Phase2Error(
           409,
-          'CONTRIBUTION_ALREADY_REJECTED',
-          'A rejected contribution cannot be confirmed.',
-        );
-      }
-      if (existing.status !== 'PENDING') {
-        throw new Phase2Error(
-          409,
-          'CONTRIBUTION_ALREADY_PROCESSED',
-          'Only pending contributions can be confirmed.',
+          'INVALID_CONTRIBUTION_TRANSITION',
+          'This payment is marked for guest recheck and must be resubmitted before confirmation.',
         );
       }
 
@@ -1066,7 +1470,7 @@ export class Phase4Service {
 
       const now = this.store.now();
       const nextContributionPatch = {
-        status: 'CONFIRMED' as ContributionStatus,
+        status: 'RECEIVED_WITH_LOVE' as ContributionStatus,
         confirmedAt: now,
         confirmedBy: coupleUid,
       };
@@ -1079,6 +1483,19 @@ export class Phase4Service {
 
       tx.updateDoc(contributionPath, nextContributionPatch);
       tx.updateDoc(fundPath, nextFundPatch);
+
+      if (typeof existing.groupGiftId === 'string' && existing.groupGiftId.trim()) {
+        const gid = existing.groupGiftId.trim();
+        const guestIdForGroup = String(existing.guestId || '');
+        const participantPath = `weddings/${cleanWeddingId}/groupGifts/${gid}/participants/${guestIdForGroup}`;
+        const participantDoc = await tx.getDoc(participantPath);
+        if (participantDoc) {
+          tx.updateDoc(participantPath, {
+            paymentStatus: 'RECEIVED_WITH_LOVE',
+            updatedAt: now,
+          });
+        }
+      }
 
       return {
         updatedContribution: { ...existing, ...nextContributionPatch } as Record<string, unknown>,
@@ -1106,24 +1523,14 @@ export class Phase4Service {
     };
   }
 
-  async rejectContribution(
+  async markContributionRecheck(
     weddingId: string,
     contributionId: string,
     coupleUid: string,
-    rejectionReason?: string,
   ): Promise<CoupleContributionView> {
     const cleanWeddingId = assertValidWeddingId(weddingId);
     const cleanContributionId = assertValidDocId(contributionId, 'Contribution ID');
     await this.assertCoupleMember(cleanWeddingId, coupleUid);
-
-    const reason = typeof rejectionReason === 'string' ? rejectionReason.trim() : '';
-    if (reason.length > VALIDATION_RULES.REJECTION_REASON_MAX) {
-      throw new Phase2Error(
-        400,
-        'INVALID_REJECTION_REASON',
-        `Rejection reason must be at most ${VALIDATION_RULES.REJECTION_REASON_MAX} characters.`,
-      );
-    }
 
     const contributionPath = `weddings/${cleanWeddingId}/contributions/${cleanContributionId}`;
 
@@ -1133,36 +1540,41 @@ export class Phase4Service {
         throw new Phase2Error(404, 'CONTRIBUTION_NOT_FOUND', 'Contribution record not found.');
       }
 
-      if (existing.status === 'CONFIRMED') {
+      const currentStatus = normalizeContributionStatus(existing.status);
+      if (currentStatus === 'RECEIVED_WITH_LOVE') {
         throw new Phase2Error(
           409,
           'CONTRIBUTION_ALREADY_CONFIRMED',
-          'A confirmed contribution cannot be rejected.',
+          'A confirmed payment cannot be changed.',
         );
       }
-      if (existing.status === 'REJECTED') {
+      if (currentStatus !== 'AWAITING_PAYMENT_CHECK') {
         throw new Phase2Error(
           409,
-          'CONTRIBUTION_ALREADY_REJECTED',
-          'This contribution has already been rejected.',
-        );
-      }
-      if (existing.status !== 'PENDING') {
-        throw new Phase2Error(
-          409,
-          'CONTRIBUTION_ALREADY_PROCESSED',
-          'Only pending contributions can be rejected.',
+          'ALREADY_MARKED_RECHECK',
+          'This contribution is already marked for the guest to recheck.',
         );
       }
 
       const now = this.store.now();
       const patch = {
-        status: 'REJECTED' as ContributionStatus,
-        rejectedAt: now,
-        rejectedBy: coupleUid,
-        rejectionReason: reason || null,
+        status: 'PLEASE_RECHECK' as ContributionStatus,
+        recheckRequestedAt: now,
+        recheckRequestedBy: coupleUid,
       };
       tx.updateDoc(contributionPath, patch);
+      if (typeof existing.groupGiftId === 'string' && existing.groupGiftId.trim()) {
+        const gid = existing.groupGiftId.trim();
+        const guestIdForGroup = String(existing.guestId || '');
+        const participantPath = `weddings/${cleanWeddingId}/groupGifts/${gid}/participants/${guestIdForGroup}`;
+        const participantDoc = await tx.getDoc(participantPath);
+        if (participantDoc) {
+          tx.updateDoc(participantPath, {
+            paymentStatus: 'PLEASE_RECHECK',
+            updatedAt: now,
+          });
+        }
+      }
       return { ...existing, ...patch } as Record<string, unknown>;
     });
 
@@ -1180,6 +1592,221 @@ export class Phase4Service {
       typeof fundDoc?.title === 'string' ? fundDoc.title : 'Dream Fund',
       typeof fundDoc?.category === 'string' ? fundDoc.category : 'Custom Goal',
     );
+  }
+
+  async bulkConfirmContributions(
+    weddingId: string,
+    coupleUid: string,
+    contributionIds: string[],
+  ): Promise<BulkConfirmContributionsResult> {
+    const cleanWeddingId = assertValidWeddingId(weddingId);
+    await this.assertCoupleMember(cleanWeddingId, coupleUid);
+
+    if (!Array.isArray(contributionIds) || contributionIds.length === 0) {
+      throw new Phase2Error(
+        400,
+        'EMPTY_BULK_SELECTION',
+        'Select at least one awaiting contribution to confirm.',
+      );
+    }
+
+    const uniqueIds = Array.from(
+      new Set(
+        contributionIds
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    );
+
+    if (uniqueIds.length === 0) {
+      throw new Phase2Error(
+        400,
+        'EMPTY_BULK_SELECTION',
+        'Select at least one awaiting contribution to confirm.',
+      );
+    }
+
+    if (uniqueIds.length > VALIDATION_RULES.BULK_CONFIRM_MAX_BATCH) {
+      throw new Phase2Error(
+        400,
+        'BULK_BATCH_TOO_LARGE',
+        `You can bulk-confirm up to ${VALIDATION_RULES.BULK_CONFIRM_MAX_BATCH} contributions at a time.`,
+      );
+    }
+
+    const confirmedIds: string[] = [];
+    const skippedIds: string[] = [];
+    const failedIds: string[] = [];
+    const errors: Array<{ contributionId: string; message: string }> = [];
+
+    for (const rawId of uniqueIds) {
+      let cleanId: string;
+      try {
+        cleanId = assertValidDocId(rawId, 'Contribution ID');
+      } catch {
+        skippedIds.push(rawId);
+        continue;
+      }
+
+      const contributionPath = `weddings/${cleanWeddingId}/contributions/${cleanId}`;
+      try {
+        const outcome = await this.store.runTransaction(async (tx) => {
+          const existing = await tx.getDoc(contributionPath);
+          if (!existing || existing.weddingId !== cleanWeddingId) {
+            return 'skipped' as const;
+          }
+          const currentStatus = normalizeContributionStatus(existing.status);
+          if (currentStatus !== 'AWAITING_PAYMENT_CHECK') {
+            return 'skipped' as const;
+          }
+
+          const fundId = String(existing.fundId || '');
+          const fundPath = `weddings/${cleanWeddingId}/dreamFunds/${fundId}`;
+          const fundDoc = await tx.getDoc(fundPath);
+          if (!fundDoc || fundDoc.weddingId !== cleanWeddingId) {
+            return 'skipped' as const;
+          }
+
+          const amount = roundInr(typeof existing.amount === 'number' ? existing.amount : 0);
+          const prevTotal = roundInr(
+            typeof fundDoc.confirmedTotal === 'number' ? fundDoc.confirmedTotal : 0,
+          );
+          const prevCount =
+            typeof fundDoc.confirmedCount === 'number' && Number.isFinite(fundDoc.confirmedCount)
+              ? Math.max(0, Math.floor(fundDoc.confirmedCount))
+              : 0;
+
+          const now = this.store.now();
+          tx.updateDoc(contributionPath, {
+            status: 'RECEIVED_WITH_LOVE' as ContributionStatus,
+            confirmedAt: now,
+            confirmedBy: coupleUid,
+          });
+          tx.updateDoc(fundPath, {
+            confirmedTotal: roundInr(prevTotal + amount),
+            confirmedCount: prevCount + 1,
+            updatedAt: now,
+          });
+          if (typeof existing.groupGiftId === 'string' && existing.groupGiftId.trim()) {
+            const gid = existing.groupGiftId.trim();
+            const guestIdForGroup = String(existing.guestId || '');
+            const participantPath = `weddings/${cleanWeddingId}/groupGifts/${gid}/participants/${guestIdForGroup}`;
+            const participantDoc = await tx.getDoc(participantPath);
+            if (participantDoc) {
+              tx.updateDoc(participantPath, {
+                paymentStatus: 'RECEIVED_WITH_LOVE',
+                updatedAt: now,
+              });
+            }
+          }
+          return 'confirmed' as const;
+        });
+
+        if (outcome === 'confirmed') {
+          confirmedIds.push(cleanId);
+        } else {
+          skippedIds.push(cleanId);
+        }
+      } catch (err) {
+        failedIds.push(cleanId);
+        errors.push({
+          contributionId: cleanId,
+          message: err instanceof Error ? err.message : 'Unable to confirm contribution.',
+        });
+      }
+    }
+
+    return {
+      confirmedCount: confirmedIds.length,
+      confirmedIds,
+      skippedIds,
+      failedIds,
+      errors,
+    };
+  }
+
+  async buildChandloBookReportPayload(
+    weddingId: string,
+    coupleUid: string,
+    options?: { q?: string; fund?: string; occasion?: string },
+  ): Promise<ChandloBookReportPayload> {
+    const cleanWeddingId = assertValidWeddingId(weddingId);
+    const wedding = await this.assertCoupleMember(cleanWeddingId, coupleUid);
+
+    const confirmed = await this.getCoupleContributions(cleanWeddingId, coupleUid, {
+      status: 'RECEIVED_WITH_LOVE',
+      sort: 'newest',
+    });
+
+    const filterQuery = typeof options?.q === 'string' ? options.q.trim() : '';
+    const filterFund = typeof options?.fund === 'string' ? options.fund.trim() : '';
+    const filterOccasion = typeof options?.occasion === 'string' ? options.occasion.trim() : '';
+    const qLower = filterQuery.toLowerCase();
+    const fundLower = filterFund.toLowerCase();
+    const occasionLower = filterOccasion.toLowerCase();
+
+    const distinctOccasions = Array.from(
+      new Set(confirmed.map((e) => e.occasion || 'Wedding')),
+    ).sort((a, b) => a.localeCompare(b));
+
+    const distinctFunds = Array.from(
+      new Set(confirmed.map((e) => e.fundTitle).filter(Boolean)),
+    ).sort((a, b) => a.localeCompare(b));
+
+    const entries = confirmed.filter((entry) => {
+      if (
+        fundLower &&
+        fundLower !== 'all' &&
+        entry.fundId.toLowerCase() !== fundLower &&
+        entry.fundTitle.toLowerCase() !== fundLower &&
+        entry.fundCategory.toLowerCase() !== fundLower
+      ) {
+        return false;
+      }
+      if (
+        occasionLower &&
+        occasionLower !== 'all' &&
+        (entry.occasion || 'Wedding').toLowerCase() !== occasionLower
+      ) {
+        return false;
+      }
+      if (!qLower) return true;
+      return (
+        entry.guestName.toLowerCase().includes(qLower) ||
+        (entry.village || '').toLowerCase().includes(qLower) ||
+        (entry.occasion || 'Wedding').toLowerCase().includes(qLower) ||
+        entry.fundTitle.toLowerCase().includes(qLower) ||
+        entry.fundCategory.toLowerCase().includes(qLower) ||
+        entry.blessing.toLowerCase().includes(qLower) ||
+        (entry.transactionReference || '').toLowerCase().includes(qLower)
+      );
+    });
+
+    const totalConfirmedAmount = roundInr(confirmed.reduce((sum, item) => sum + item.amount, 0));
+    const filteredAmount = roundInr(entries.reduce((sum, item) => sum + item.amount, 0));
+
+    return {
+      generatedAt: toIsoString(this.store.now()) || new Date().toISOString(),
+      wedding: {
+        weddingId: cleanWeddingId,
+        partner1Name: String(wedding.partner1Name || ''),
+        partner2Name: String(wedding.partner2Name || ''),
+        weddingDate: String(wedding.weddingDate || ''),
+      },
+      filterQuery,
+      filterFund,
+      filterOccasion,
+      summary: {
+        totalConfirmedAmount,
+        totalConfirmedCount: confirmed.length,
+        filteredAmount,
+        filteredCount: entries.length,
+        distinctOccasions,
+        distinctFunds,
+      },
+      entries,
+    };
   }
 
   // ==========================================================================
@@ -1232,24 +1859,22 @@ export class Phase4Service {
       else if (status === 'UNAVAILABLE') unavailableGifts += 1;
     }
 
-    let pendingSuggestions = 0;
-    let approvedSuggestions = 0;
-    let rejectedSuggestions = 0;
+    let plannedSuggestions = 0;
+    let receivedSuggestions = 0;
     for (const s of suggestionDocs) {
-      const status = String(s.data.status || 'PENDING');
-      if (status === 'PENDING') pendingSuggestions += 1;
-      else if (status === 'APPROVED') approvedSuggestions += 1;
-      else if (status === 'REJECTED') rejectedSuggestions += 1;
+      const status = normalizeGiftPlanStatus(s.data.status);
+      if (status === 'PLANNED_WITH_LOVE') plannedSuggestions += 1;
+      else if (status === 'RECEIVED') receivedSuggestions += 1;
     }
 
     // Authoritative Shagun aggregation from actual contribution documents
+    // Unchecked contributions (AWAITING_PAYMENT_CHECK / PLEASE_RECHECK) NEVER count in fund totals.
     const confirmedByFund = new Map<string, { total: number; count: number }>();
     let totalConfirmedAmount = 0;
-    let totalPendingAmount = 0;
-    let totalRejectedAmount = 0;
+    let totalAwaitingCheckAmount = 0;
     let confirmedTransactionCount = 0;
-    let pendingTransactionCount = 0;
-    let rejectedTransactionCount = 0;
+    let awaitingCheckCount = 0;
+    let pleaseRecheckCount = 0;
 
     const fundInfoById = new Map<string, { title: string; category: string }>();
     for (const f of fundDocs) {
@@ -1262,10 +1887,10 @@ export class Phase4Service {
     const serializedContributions: CoupleContributionView[] = [];
     for (const c of contributionDocs) {
       const amount = roundInr(typeof c.data.amount === 'number' ? c.data.amount : 0);
-      const status = String(c.data.status || 'PENDING');
+      const status = normalizeContributionStatus(c.data.status);
       const fundId = String(c.data.fundId || '');
 
-      if (status === 'CONFIRMED') {
+      if (status === 'RECEIVED_WITH_LOVE') {
         totalConfirmedAmount = roundInr(totalConfirmedAmount + amount);
         confirmedTransactionCount += 1;
         const prev = confirmedByFund.get(fundId) ?? { total: 0, count: 0 };
@@ -1273,12 +1898,11 @@ export class Phase4Service {
           total: roundInr(prev.total + amount),
           count: prev.count + 1,
         });
-      } else if (status === 'REJECTED') {
-        totalRejectedAmount = roundInr(totalRejectedAmount + amount);
-        rejectedTransactionCount += 1;
-      } else {
-        totalPendingAmount = roundInr(totalPendingAmount + amount);
-        pendingTransactionCount += 1;
+      } else if (status === 'AWAITING_PAYMENT_CHECK') {
+        totalAwaitingCheckAmount = roundInr(totalAwaitingCheckAmount + amount);
+        awaitingCheckCount += 1;
+      } else if (status === 'PLEASE_RECHECK') {
+        pleaseRecheckCount += 1;
       }
 
       const fundInfo = fundInfoById.get(fundId);
@@ -1345,11 +1969,13 @@ export class Phase4Service {
       const ts = toIsoString(s.data.createdAt);
       if (!ts) continue;
       const guestName = guestNameById.get(String(s.data.suggestedBy || '')) || 'A guest';
+      const st = normalizeGiftPlanStatus(s.data.status);
+      if (st === 'CANCELLED') continue;
       activity.push({
         id: `sug-${s.id}`,
         type: 'GIFT_SUGGESTED',
-        title: `New gift suggested: ${String(s.data.giftName || 'Gift')}`,
-        detail: `Suggested by ${guestName}`,
+        title: `Gift planned with love: ${String(s.data.giftName || 'Gift')}`,
+        detail: `Planned by ${guestName}`,
         timestamp: ts,
       });
     }
@@ -1357,22 +1983,33 @@ export class Phase4Service {
     for (const r of reservationDocs) {
       const giftTitle = giftTitleById.get(String(r.data.giftId || '')) || 'Wishlist Gift';
       const guestName = guestNameById.get(String(r.data.guestId || '')) || 'A guest';
+      const st = normalizeGiftPlanStatus(r.data.status);
       const reservedTs = toIsoString(r.data.reservedAt);
       if (reservedTs) {
         activity.push({
           id: `res-${r.id}`,
           type: 'GIFT_RESERVED',
-          title: `Gift reserved: ${giftTitle}`,
-          detail: `Reserved by ${guestName}`,
+          title: `Gift planned with love: ${giftTitle}`,
+          detail: `Planned by ${guestName}`,
           timestamp: reservedTs,
         });
       }
+      const receivedTs = toIsoString(r.data.receivedAt);
+      if (st === 'RECEIVED' && receivedTs) {
+        activity.push({
+          id: `res-recv-${r.id}`,
+          type: 'GIFT_RECEIVED',
+          title: `Gift received: ${giftTitle}`,
+          detail: `From ${guestName}`,
+          timestamp: receivedTs,
+        });
+      }
       const cancelledTs = toIsoString(r.data.cancelledAt);
-      if (r.data.status === 'CANCELLED' && cancelledTs) {
+      if (st === 'CANCELLED' && cancelledTs) {
         activity.push({
           id: `res-cancel-${r.id}`,
           type: 'RESERVATION_CANCELLED',
-          title: `Reservation cancelled: ${giftTitle}`,
+          title: `Gift plan changed: ${giftTitle}`,
           detail: `Released back to wishlist by ${guestName}`,
           timestamp: cancelledTs,
         });
@@ -1396,15 +2033,15 @@ export class Phase4Service {
           id: `shg-sub-${c.contributionId}`,
           type: 'SHAGUN_SUBMITTED',
           title: `Shagun submitted for ${c.fundTitle}`,
-          detail: `${c.guestName} · ₹${c.amount.toLocaleString('en-IN')} (${c.status})`,
+          detail: `${c.guestName} · ₹${c.amount.toLocaleString('en-IN')} (${CONTRIBUTION_STATUS_LABELS[c.status]})`,
           timestamp: c.submittedAt,
         });
       }
-      if (c.status === 'CONFIRMED' && c.confirmedAt) {
+      if (c.status === 'RECEIVED_WITH_LOVE' && c.confirmedAt) {
         activity.push({
           id: `shg-conf-${c.contributionId}`,
           type: 'SHAGUN_CONFIRMED',
-          title: `Shagun confirmed: ₹${c.amount.toLocaleString('en-IN')}`,
+          title: `Shagun received with love: ₹${c.amount.toLocaleString('en-IN')}`,
           detail: `${c.guestName} · ${c.fundTitle}`,
           timestamp: c.confirmedAt,
         });
@@ -1443,20 +2080,18 @@ export class Phase4Service {
         reservedGifts,
         completedGifts,
         unavailableGifts,
-        pendingSuggestions,
-        approvedSuggestions,
-        rejectedSuggestions,
+        plannedSuggestions,
+        receivedSuggestions,
       },
       shagun: {
         dreamFundCount: funds.length,
         activeFundCount,
         totalGoalAmount,
         totalConfirmedAmount,
-        totalPendingAmount,
-        totalRejectedAmount,
+        totalAwaitingCheckAmount,
         confirmedTransactionCount,
-        pendingTransactionCount,
-        rejectedTransactionCount,
+        awaitingCheckCount,
+        pleaseRecheckCount,
         overallProgressPercent,
         funds,
       },
@@ -1505,14 +2140,34 @@ export class Phase4Service {
       }
     }
 
+    const privacySettings = normalizeGiftPrivacySettings(wedding.privacySettings);
+    const showCollective = privacySettings.collectiveProgressEnabled;
+
     const funds = fundDocs
       .map((f) => serializeDreamFund(f.id, f.data))
       .filter((f) => f.status === 'ACTIVE' || f.status === 'CLOSED')
-      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
+      .map((f) =>
+        showCollective
+          ? f
+          : {
+              ...f,
+              confirmedTotal: 0,
+              confirmedCount: 0,
+              progressPercent: 0,
+              remainingAmount: f.goalAmount,
+            },
+      );
 
-    const totalGoalAmount = roundInr(funds.reduce((sum, f) => sum + f.goalAmount, 0));
-    const totalConfirmedAmount = roundInr(funds.reduce((sum, f) => sum + f.confirmedTotal, 0));
-    const confirmedContributionCount = funds.reduce((sum, f) => sum + f.confirmedCount, 0);
+    const totalGoalAmount = showCollective
+      ? roundInr(funds.reduce((sum, f) => sum + f.goalAmount, 0))
+      : 0;
+    const totalConfirmedAmount = showCollective
+      ? roundInr(funds.reduce((sum, f) => sum + f.confirmedTotal, 0))
+      : 0;
+    const confirmedContributionCount = showCollective
+      ? funds.reduce((sum, f) => sum + f.confirmedCount, 0)
+      : 0;
 
     return {
       generatedAt: toIsoString(this.store.now()) || new Date().toISOString(),
@@ -1529,12 +2184,15 @@ export class Phase4Service {
         hideReservedGifts,
       },
       shagunSummary: {
+        collectiveProgressEnabled: showCollective,
         dreamFundCount: funds.length,
         totalGoalAmount,
         totalConfirmedAmount,
         confirmedContributionCount,
-        overallProgressPercent: computeProgressPercent(totalConfirmedAmount, totalGoalAmount),
-        funds,
+        overallProgressPercent: showCollective
+          ? computeProgressPercent(totalConfirmedAmount, totalGoalAmount)
+          : 0,
+        funds: showCollective ? funds : [],
       },
     };
   }

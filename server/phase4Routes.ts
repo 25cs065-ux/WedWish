@@ -3,17 +3,20 @@ import { Phase2Error, type Phase2Store } from './phase2Service.ts';
 import type { AuthenticatedRequest, AuthMiddleware } from './phase2Routes.ts';
 import {
   Phase4Service,
+  generateChandloBookCsv,
   type ContributionSort,
   type ContributionStatusFilter,
 } from './phase4Service.ts';
 import {
+  generateChandloBookReportPdf,
   generateCoupleWeddingReportPdf,
+  generateGuestContributionReceiptPdf,
   generateGuestSafeReportPdf,
 } from './pdfReportService.ts';
 import type {
+  BulkConfirmContributionsInput,
   CreateContributionInput,
   CreateDreamFundInput,
-  RejectContributionInput,
   SubmitTransactionReferenceInput,
   UpdateDreamFundInput,
 } from '../src/types/wedwish.ts';
@@ -74,7 +77,12 @@ function handlePhase4RouteError(
 function parseStatusFilter(raw: unknown): ContributionStatusFilter | undefined {
   if (typeof raw !== 'string') return undefined;
   const upper = raw.trim().toUpperCase();
-  if (upper === 'ALL' || upper === 'PENDING' || upper === 'CONFIRMED' || upper === 'REJECTED') {
+  if (
+    upper === 'ALL' ||
+    upper === 'AWAITING_PAYMENT_CHECK' ||
+    upper === 'RECEIVED_WITH_LOVE' ||
+    upper === 'PLEASE_RECHECK'
+  ) {
     return upper;
   }
   return undefined;
@@ -89,7 +97,7 @@ function parseSortOption(raw: unknown): ContributionSort | undefined {
   return undefined;
 }
 
-function safePdfFilenameSegment(raw: string): string {
+function safeFilenameSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'Wedding';
 }
 
@@ -258,7 +266,7 @@ export function createPhase4Router({
   );
 
   // ==========================================================================
-  // Guest Shagun Contributions & UTR Reference Submission
+  // Guest Shagun Contributions, UTR Reference Resubmission & Guest Receipts
   // ==========================================================================
 
   router.post(
@@ -298,7 +306,7 @@ export function createPhase4Router({
         res.json({
           contribution,
           message:
-            'Your Shagun submission has been received. The couple will verify your contribution.',
+            'Your Shagun details have been shared and are awaiting a quick payment check by the couple.',
         });
       } catch (err) {
         handlePhase4RouteError(err, res, firebaseProjectId);
@@ -324,8 +332,36 @@ export function createPhase4Router({
     },
   );
 
+  router.get(
+    '/api/weddings/:weddingId/contributions/:contributionId/receipt',
+    requireAuthenticatedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const payload = await service.buildGuestContributionReceiptPayload(
+          String(req.params.weddingId || ''),
+          String(req.params.contributionId || ''),
+          req.decodedToken!.uid,
+        );
+        const pdfBuffer = generateGuestContributionReceiptPdf(payload);
+        const safeRef = safeFilenameSegment(payload.contribution.paymentReference || payload.contribution.contributionId);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="WedWish-Receipt-${safeRef}.pdf"`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Length', String(pdfBuffer.length));
+        res.status(200).send(pdfBuffer);
+      } catch (err) {
+        handlePhase4RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
   // ==========================================================================
-  // Couple Shagun Verification & Unified Dashboard
+  // Couple Shagun Payment Check, Bulk Confirmation & Unified Dashboard
   // ==========================================================================
 
   router.get(
@@ -344,6 +380,26 @@ export function createPhase4Router({
           },
         );
         res.json({ contributions });
+      } catch (err) {
+        handlePhase4RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.post(
+    '/api/weddings/:weddingId/contributions/bulk-confirm',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const body = (req.body || {}) as BulkConfirmContributionsInput;
+        const result = await service.bulkConfirmContributions(
+          String(req.params.weddingId || ''),
+          req.decodedToken!.uid,
+          body.contributionIds,
+        );
+        res.json(result);
       } catch (err) {
         handlePhase4RouteError(err, res, firebaseProjectId);
       }
@@ -370,18 +426,16 @@ export function createPhase4Router({
   );
 
   router.post(
-    '/api/weddings/:weddingId/contributions/:contributionId/reject',
+    '/api/weddings/:weddingId/contributions/:contributionId/recheck',
     requireVerifiedFirebaseUser,
     async (req: AuthenticatedRequest, res: Response) => {
       const service = getService(res);
       if (!service) return;
       try {
-        const body = (req.body || {}) as RejectContributionInput;
-        const contribution = await service.rejectContribution(
+        const contribution = await service.markContributionRecheck(
           String(req.params.weddingId || ''),
           String(req.params.contributionId || ''),
           req.decodedToken!.uid,
-          body.rejectionReason,
         );
         res.json({ contribution });
       } catch (err) {
@@ -409,6 +463,96 @@ export function createPhase4Router({
   );
 
   // ==========================================================================
+  // Read-Only Chandlo Book Financial Ledger (Confirmed Contributions Only)
+  // ==========================================================================
+
+  router.get(
+    '/api/weddings/:weddingId/chandlo-book',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const ledger = await service.buildChandloBookReportPayload(
+          String(req.params.weddingId || ''),
+          req.decodedToken!.uid,
+          {
+            q: typeof req.query.q === 'string' ? req.query.q : undefined,
+            fund: typeof req.query.fund === 'string' ? req.query.fund : undefined,
+            occasion: typeof req.query.occasion === 'string' ? req.query.occasion : undefined,
+          },
+        );
+        res.json(ledger);
+      } catch (err) {
+        handlePhase4RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.get(
+    '/api/weddings/:weddingId/chandlo-book/export.csv',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const payload = await service.buildChandloBookReportPayload(
+          String(req.params.weddingId || ''),
+          req.decodedToken!.uid,
+          {
+            q: typeof req.query.q === 'string' ? req.query.q : undefined,
+            fund: typeof req.query.fund === 'string' ? req.query.fund : undefined,
+            occasion: typeof req.query.occasion === 'string' ? req.query.occasion : undefined,
+          },
+        );
+        const csvContent = generateChandloBookCsv(payload);
+        const safeId = safeFilenameSegment(payload.wedding.weddingId);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="WedWish-${safeId}-Chandlo-Book.csv"`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).send(csvContent);
+      } catch (err) {
+        handlePhase4RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  router.get(
+    '/api/weddings/:weddingId/chandlo-book/export.pdf',
+    requireVerifiedFirebaseUser,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const service = getService(res);
+      if (!service) return;
+      try {
+        const payload = await service.buildChandloBookReportPayload(
+          String(req.params.weddingId || ''),
+          req.decodedToken!.uid,
+          {
+            q: typeof req.query.q === 'string' ? req.query.q : undefined,
+            fund: typeof req.query.fund === 'string' ? req.query.fund : undefined,
+            occasion: typeof req.query.occasion === 'string' ? req.query.occasion : undefined,
+          },
+        );
+        const pdfBuffer = generateChandloBookReportPdf(payload);
+        const safeId = safeFilenameSegment(payload.wedding.weddingId);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="WedWish-${safeId}-Chandlo-Book.pdf"`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Length', String(pdfBuffer.length));
+        res.status(200).send(pdfBuffer);
+      } catch (err) {
+        handlePhase4RouteError(err, res, firebaseProjectId);
+      }
+    },
+  );
+
+  // ==========================================================================
   // PDF Reports (Couple Confidential Full Report & Guest-Safe Summary)
   // ==========================================================================
 
@@ -425,7 +569,7 @@ export function createPhase4Router({
           req.decodedToken!.uid,
         );
         const pdfBuffer = generateCoupleWeddingReportPdf(payload);
-        const safeId = safePdfFilenameSegment(payload.dashboard.wedding.weddingId);
+        const safeId = safeFilenameSegment(payload.dashboard.wedding.weddingId);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader(
           'Content-Disposition',
@@ -453,7 +597,7 @@ export function createPhase4Router({
           req.decodedToken!.uid,
         );
         const pdfBuffer = generateGuestSafeReportPdf(payload);
-        const safeId = safePdfFilenameSegment(payload.wedding.weddingId);
+        const safeId = safeFilenameSegment(payload.wedding.weddingId);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader(
           'Content-Disposition',

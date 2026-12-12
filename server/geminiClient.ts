@@ -114,12 +114,21 @@ export type GeminiUnavailableCode =
 export class GeminiUnavailableError extends Error {
   readonly reasonCode: GeminiUnavailableCode;
   readonly model: string;
+  readonly httpStatus: number | null;
+  readonly rawDetail: string;
 
-  constructor(reasonCode: GeminiUnavailableCode, model: string, message: string) {
+  constructor(
+    reasonCode: GeminiUnavailableCode,
+    model: string,
+    message: string,
+    options?: { httpStatus?: number | null; rawDetail?: string },
+  ) {
     super(message);
     this.name = 'GeminiUnavailableError';
     this.reasonCode = reasonCode;
     this.model = model;
+    this.httpStatus = options?.httpStatus ?? null;
+    this.rawDetail = options?.rawDetail ?? message;
   }
 }
 
@@ -130,15 +139,55 @@ export function clearGeminiModelCooldownsForTest(): void {
   modelDailyQuotaCooldownUntil.clear();
 }
 
+export function sanitizeGeminiErrorMessage(raw: string): string {
+  return raw
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, '[REDACTED_KEY]')
+    .replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, '[REDACTED_IMAGE]')
+    .replace(/[A-Za-z0-9+/=]{160,}/g, '[REDACTED_BLOB]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 280);
+}
+
 function getErrorStatus(err: unknown): number | null {
   const status =
     (err as { status?: number; code?: number } | null)?.status ??
     (err as { code?: number } | null)?.code;
-  if (typeof status === 'number') return status;
+  if (typeof status === 'number' && status >= 100 && status <= 599) return status;
   const msg = err instanceof Error ? err.message : String(err ?? '');
   if (msg.includes('"code":429') || msg.includes('RESOURCE_EXHAUSTED')) return 429;
   if (msg.includes('"code":503') || msg.includes('UNAVAILABLE')) return 503;
+  if (msg.includes('"code":504') || msg.includes('DEADLINE_EXCEEDED')) return 504;
+  if (msg.includes('"code":502')) return 502;
+  if (msg.includes('"code":500') || msg.includes('INTERNAL')) return 500;
+  if (msg.includes('"code":404') || msg.includes('NOT_FOUND')) return 404;
+  if (
+    msg.includes('"code":403') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('API_KEY_INVALID')
+  ) {
+    return 403;
+  }
+  if (msg.includes('"code":401') || msg.includes('UNAUTHENTICATED')) return 401;
+  if (msg.includes('"code":400') || msg.includes('INVALID_ARGUMENT')) return 400;
   return null;
+}
+
+function isNetworkTransientError(err: unknown): boolean {
+  const causeMsg =
+    err && typeof err === 'object' && 'cause' in err && (err as { cause?: unknown }).cause instanceof Error
+      ? (err as { cause: Error }).cause.message.toLowerCase()
+      : '';
+  const msg = `${err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase()} ${causeMsg}`;
+  return (
+    msg.includes('fetch failed') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('etimedout') ||
+    msg.includes('socket hang up') ||
+    msg.includes('und_err_') ||
+    msg.includes('network error')
+  );
 }
 
 function isDailyQuotaExhaustedError(err: unknown): boolean {
@@ -161,8 +210,7 @@ function isRetryableTransientError(err: unknown): boolean {
   if (status !== null) {
     return status === 429 || (status >= 500 && status < 600);
   }
-  const msg = err instanceof Error ? err.message.toLowerCase() : '';
-  return msg.includes('fetch failed') || msg.includes('econnreset') || msg.includes('unavailable');
+  return isNetworkTransientError(err) || (err instanceof Error && err.message.toLowerCase().includes('unavailable'));
 }
 
 export function classifyGeminiError(
@@ -170,32 +218,55 @@ export function classifyGeminiError(
   model = GEMINI_CONFLICT_MODEL,
 ): GeminiUnavailableError {
   if (err instanceof GeminiUnavailableError) return err;
-  const msg = err instanceof Error ? err.message : String(err ?? '');
-  if (msg.includes('GEMINI_API_KEY is not configured')) {
-    return new GeminiUnavailableError('UNCONFIGURED', model, 'Gemini API key is not configured.');
+  const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+  const causeMsg =
+    err && typeof err === 'object' && 'cause' in err && (err as { cause?: unknown }).cause instanceof Error
+      ? (err as { cause: Error }).cause.message
+      : '';
+  const combinedRaw = causeMsg && !rawMsg.includes(causeMsg) ? `${rawMsg} (${causeMsg})` : rawMsg;
+  const safeDetail = sanitizeGeminiErrorMessage(combinedRaw);
+  const status = getErrorStatus(err);
+
+  if (rawMsg.includes('GEMINI_API_KEY is not configured')) {
+    return new GeminiUnavailableError('UNCONFIGURED', model, 'Gemini API key is not configured.', {
+      httpStatus: status,
+      rawDetail: safeDetail,
+    });
   }
-  if (msg.toLowerCase().includes('timed out')) {
-    return new GeminiUnavailableError('TIMEOUT', model, 'Gemini request timed out.');
+  if (rawMsg.toLowerCase().includes('timed out') || status === 504) {
+    return new GeminiUnavailableError('TIMEOUT', model, 'Gemini request timed out.', {
+      httpStatus: status ?? 504,
+      rawDetail: safeDetail,
+    });
   }
   if (isDailyQuotaExhaustedError(err)) {
     return new GeminiUnavailableError(
       'QUOTA_EXHAUSTED',
       model,
       `Gemini Free Tier daily quota reached for ${model}.`,
+      { httpStatus: 429, rawDetail: safeDetail },
     );
   }
-  const status = getErrorStatus(err);
   if (status === 429) {
-    return new GeminiUnavailableError('RATE_LIMITED', model, `Gemini rate limit reached for ${model}.`);
+    return new GeminiUnavailableError('RATE_LIMITED', model, `Gemini rate limit reached for ${model}.`, {
+      httpStatus: 429,
+      rawDetail: safeDetail,
+    });
   }
-  if (status !== null && status >= 500) {
+  if ((status !== null && status >= 500) || isNetworkTransientError(err)) {
     return new GeminiUnavailableError(
       'SERVICE_UNAVAILABLE',
       model,
       `Gemini service temporarily unavailable for ${model}.`,
+      { httpStatus: status ?? 503, rawDetail: safeDetail },
     );
   }
-  return new GeminiUnavailableError('AI_ERROR', model, 'Gemini conflict check unavailable.');
+  return new GeminiUnavailableError(
+    'AI_ERROR',
+    model,
+    safeDetail ? `Gemini error (${status ?? 'unknown'}): ${safeDetail}` : 'Gemini request failed.',
+    { httpStatus: status, rawDetail: safeDetail },
+  );
 }
 
 function stripJsonFences(raw: string): string {
@@ -209,13 +280,41 @@ function stripJsonFences(raw: string): string {
   return trimmed;
 }
 
+const DEPRECATED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.0|1\.5|2\.0|2\.5)(?:-|$)/i;
+const warnedDeprecatedModels = new Set<string>();
+
+/**
+ * Resolves a configured Gemini model env var, automatically falling back to the
+ * current supported default when a retired/deprecated generation (e.g. gemini-2.5-flash)
+ * is configured in environment secrets.
+ */
+export function resolveActiveGeminiModel(
+  configuredModel: string | undefined,
+  defaultModel: string,
+): string {
+  const trimmed = configuredModel?.trim() ?? '';
+  if (!trimmed) return defaultModel;
+  const normalized = trimmed.replace(/^models\//i, '');
+  if (DEPRECATED_GEMINI_MODEL_RE.test(normalized)) {
+    if (!warnedDeprecatedModels.has(normalized)) {
+      warnedDeprecatedModels.add(normalized);
+      console.warn(
+        `[WedWish Gemini] Configured model "${normalized}" is deprecated/unavailable; using "${defaultModel}" instead.`,
+      );
+    }
+    return defaultModel;
+  }
+  return normalized;
+}
+
 export function createGeminiConflictProvider(options?: {
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
   maxRetries?: number;
 }): GeminiConflictProvider {
-  const primaryModel = options?.model || process.env.GEMINI_MODEL?.trim() || GEMINI_CONFLICT_MODEL;
+  const primaryModel =
+    options?.model || resolveActiveGeminiModel(process.env.GEMINI_MODEL, GEMINI_CONFLICT_MODEL);
   const timeoutMs = options?.timeoutMs ?? 10_000;
   const maxRetries = options?.maxRetries ?? 1;
 

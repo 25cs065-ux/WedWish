@@ -11,6 +11,7 @@ import { Navbar } from './components/Navbar';
 import { ProtectedCoupleRoute } from './components/ProtectedCoupleRoute';
 import { CreateWeddingPage } from './pages/CreateWeddingPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { GroupGiftInvitePage } from './pages/GroupGiftInvitePage';
 import { GuestJoinPage } from './pages/GuestJoinPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
@@ -74,6 +75,7 @@ export default function App() {
                   }
                 />
                 <Route path="/invite/:token" element={<PartnerInvitePage />} />
+                <Route path="/group-gift/:token" element={<GroupGiftInvitePage />} />
                 <Route path="/join" element={<GuestJoinPage />} />
                 <Route path="/join/:code" element={<GuestJoinPage />} />
                 <Route path="*" element={<NotFoundPage />} />

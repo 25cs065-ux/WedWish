@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { isCoupleUser, signOut, authBusy } = useAuth();
+  const { isCoupleUser, isDemoCouple, signOut, authBusy } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -86,7 +86,7 @@ export function Navbar() {
               disabled={authBusy}
               className="min-h-[40px] px-4 py-2 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
-              Sign Out
+              {isDemoCouple ? 'Exit Demo' : 'Sign Out'}
             </button>
           ) : (
             <Link
@@ -160,7 +160,7 @@ export function Navbar() {
                 disabled={authBusy}
                 className="w-full min-h-[44px] mt-2 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] transition-colors cursor-pointer"
               >
-                Sign Out
+                {isDemoCouple ? 'Exit Demo' : 'Sign Out'}
               </button>
             </>
           ) : (

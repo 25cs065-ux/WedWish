@@ -1,248 +1,241 @@
-# WedWish — Phases 1, 2, 3 & 4 (Foundation, Wishlist, AI Conflict Detection, Shagun, Dream Funds & PDF Reports)
+# WedWish — Indian Wedding Gifting, Shagun & Chandlo Book Platform
 
 **Your Wedding, Their Wishes, One Beautiful Place.**
 
-WedWish is a mobile-first Indian wedding gifting and Shagun platform built with React, TypeScript, Tailwind CSS, Node.js (Express), Firebase Authentication (Google + Anonymous), Cloud Firestore, server-side Google Gemini AI (`@google/genai`), NPCI UPI QR/intent payments, and server-side PDF report generation (`jsPDF` + `jspdf-autotable`).
+WedWish is a mobile-first Indian wedding gifting and Shagun platform built with React, TypeScript, Tailwind CSS, Node.js (Express), Firebase Authentication (Google + Anonymous + isolated demo custom tokens), Cloud Firestore, server-side Google Gemini AI (`@google/genai`), NPCI UPI intent/QR payments, and server-side CSV & PDF exports (`jsPDF` + `jspdf-autotable`).
 
 ---
 
-## Capabilities
+## How Judges Can Explore WedWish
 
-### Phase 1 (Foundation)
+WedWish ships with a fully interactive, built-in demo wedding (**Ananya Desai & Karan Joshi**, 14 February 2027, Vadodara) pre-populated with realistic, 100% fictional Indian wedding data — no manual setup or personal Google account required.
+
+- **Demo Wedding ID**: `WW-DEMO-2027` (Invitation Code: `ANANYA-KARAN-2027`)
+- **Demo Notice**: Every demo page displays a clear **Demo data** banner confirming that all people, wedding details, Chandlo records, group gifts, and UPI transactions are fictional.
+
+### 1. Three Entry Points on the Front Page
+1. **Join a wedding (Main Action)**: Enter any Wedding ID or click **Try the demo wedding** to open `WW-DEMO-2027`.
+2. **I'm the bride or groom**: Standard Google Sign-In for creating and co-hosting a real private wedding space.
+3. **Explore the couple dashboard (demo)**: One-click access to Ananya & Karan's couple dashboard using a server-issued Firebase custom token strictly isolated to `WW-DEMO-2027`.
+
+### 2. Guest Exploration (`WW-DEMO-2027`)
+When entering `/join/WW-DEMO-2027`, choose between two isolated guest personas:
+- **Continue with my name** (Firebase Anonymous Auth): Creates your own separate guest record in `WW-DEMO-2027` with just your name.
+- **Continue as a sample guest (Neha Kulkarni)**: Uses an isolated demo guest token to show pre-populated **My Contributions** (with downloadable PDF receipt), **My Gift Plans**, **My Group Gifts**, **My Commitments**, and **My Approval Status**, strictly isolated from other guests' private data.
+
+### 3. Judge's Quick Tour — Features to Try
+1. **AI Duplicate Gift Warning** (*Gift Wishlist*): Notice `Mixer Grinder (750W 3-Jar)` is already reserved. Tap **Reserve This Gift** on `Mixer` (Available) to trigger the Gemini conflict warning.
+2. **Dream Funds & UPI Shagun** (*Send Shagun*): View **Honeymoon Fund** (`₹72,000` confirmed of `₹1,00,000` = `72%`, computed strictly from confirmed records) and **Dream Purchase: Refrigerator** (`₹30,100` confirmed of `₹38,000`), or record a sample Shagun contribution.
+3. **Gift Fairness & Privacy Guardian** (*My Privacy* / *Privacy Guardian*): Click **`Who contributed the least?`** to verify deterministic privacy blocking before AI, then click **`Show my own receipt`** to view personal status safely.
+4. **AI Group Gift Coordinator** (*Group Gifts*): Inspect three live scenarios:
+   - **Television (`₹40,000`)** — *College Friends* (`₹30,000` proposed, `₹10,000` gap, Neha's own `₹8,000` private).
+   - **Dinner Set (`₹12,000`)** — Fully funded & verified via UPI, ready for manual purchase authorization.
+   - **Coffee Machine (`₹18,000`)** — Meera Nair declined; 3 active participants (`₹15,000` committed, `₹3,000` gap).
+5. **Couple Dashboard & Family Gifting Insights** (*Explore the couple dashboard (demo)*):
+   - Verify pending Shagun entries in **Shagun Management**, browse the read-only **Chandlo Book** (with CSV/PDF exports), and test **Family Insights**:
+     - Gujarati cross-script high-confidence match: `રમેશભાઈ પટેલ` + `Anand` (3 records including 2022 Sister's wedding `₹1,100`).
+     - Duplicate disambiguation: `Ramesh Patel` (Anand vs Surat).
+     - Medium confidence: `Suresh Shaha`.
+     - Insufficient history: `Kiran Patel` (`Vadodara`).
+6. **Reset Demo Data**: Inside the demo couple dashboard banner, click **Reset demo data** and confirm in the dialog to restore `WW-DEMO-2027` to its original seeded state (`POST /api/demo/reset`, protected by demo couple claims and rate-limited, never touching non-demo weddings).
+
+---
+
+## Core Workflows
+
+### 1. Wedding Setup, Co-Host Invitations & Guest Check-In
 - **Couple Authentication**: Google Sign-In via Firebase Authentication with persistent user profiles (`users/{uid}`).
 - **Wedding Creation**: Server-validated wedding setup with unique `weddingId` (`WW-XXXXXX`) and `invitationCode`.
-- **Single-Use Partner Onboarding**: Server-minted 192-bit cryptographic invitation tokens (`/invite/:token`), single-use acceptance, and shared co-host dashboard access.
-- **Wedding QR Code & Printable Card**: High-error-correction QR codes pointing to the public app URL with one-click print-ready PNG download.
-- **Anonymous Guest Joining**: Guests scan the QR code or enter a Wedding ID / invitation code at `/join/:code`, enter only their name, authenticate seamlessly via Firebase Anonymous Auth, and check in immediately.
+- **Single-Use Partner Onboarding**: Server-minted 192-bit cryptographic invitation tokens (`/invite/:token`) for shared co-host dashboard access.
+- **Wedding QR Code & Anonymous Guest Joining**: Printable QR cards linking to `/join/:code` where guests enter their name, authenticate seamlessly via Firebase Anonymous Auth, and access the wedding hub.
 
-### Phase 2 (Wishlist, Reservations, Guest Suggestions & Surprise Mode)
-- **Couple Wishlist Management**: Add, edit, filter, hide/show, mark received (`COMPLETED`), mark unavailable, and safely delete unreserved gifts (reserved gifts cannot be deleted while active reservations exist).
-- **Atomic Server-Side Gift Reservations**: Guests reserve available gifts through transactional Firebase Admin SDK Firestore operations (`reservations/{reservationId}`), guaranteeing that simultaneous requests never double-reserve a gift.
-- **Guest Privacy Protection**: Public wishlist API responses strictly return safe gift fields only — guest names, UIDs, contact details, and reservation document IDs are never exposed to other guests.
-- **Reservation Cancellation**: Guests can cancel their own `ACTIVE` reservations from **My Reservations** with confirmation; cancellation atomically restores the gift to `AVAILABLE` while preserving the `CANCELLED` reservation record (`cancelledAt`) for audit history.
-- **Guest Gift Suggestions**: Guests can suggest new gift ideas (`PENDING`); couples review suggestions under **Guest Suggestions** to atomically approve and convert into an `AVAILABLE` wishlist gift (preventing duplicate conversion) or reject.
-- **Surprise Mode (`Hide Reserved Gifts`)**: Defaults to **ON** (`settings.hideReservedGifts: true`). Enforced both by backend API queries and Firestore security rules.
+### 2. Physical Gift Reservations & Guest-Planned Gifts (Immediate Acceptance — No Approval)
+Physical gifts and money contributions follow completely separate workflows. Physical gifts **never** require couple approval:
+- **Guest Experience**:
+  - Reserving a wishlist gift or planning a custom physical gift is **accepted immediately** with status **`Planned with love`** (`PLANNED_WITH_LOVE`).
+  - Guests view all of their wishlist reservations and custom gift plans under **My Gift Plans**.
+  - Guests can **edit or cancel** their own unreceived gift plans at any time before the couple marks them **`Received`** (`RECEIVED`). Once marked **`Received`**, editing and cancellation are locked.
+  - **Surprise Mode** (`settings.hideReservedGifts`, defaults ON) hides reserved wishlist items from other guests and never exposes guest identities or reservation IDs.
+- **Couple Experience**:
+  - Couples can ONLY:
+    1. View gift reservations and guest-planned gifts.
+    2. Mark a gift as **`Received`** (`RECEIVED`) when it arrives.
+    3. Send a **preset thank-you message** (`PRESET_THANK_YOU_MESSAGES`).
+  - Couples cannot approve, reject, edit, or delete guest gift reservations/plans or reserved/received wishlist gifts.
+- **AI-Powered Gift Conflict Detection**:
+  - Server-side Gemini analysis (`@google/genai`) checks proposed gifts against active wedding gifts, reservations, and guest gift plans in English, Hindi, Gujarati, and Hinglish to gently warn about `duplicate` or `similar` gifts and suggest budget-aligned alternatives.
+  - Strictly privacy-safe (zero guest names, UIDs, or UPI details sent to Gemini) with graceful fallback so guests are never blocked.
 
-### Phase 3 (AI-Powered Gift Conflict Detection)
-- **Server-Side Gemini Semantic Analysis**: Before a guest submits a gift suggestion or reserves a wishlist item, the backend analyzes the proposed gift against active gifts, reservations, and pending suggestions strictly within the same wedding using `@google/genai` (`gemini-3.5-flash-lite` primary with transient fallback to `gemini-4-hydrogen`).
-- **3-Level Conflict Classification**:
-  - `duplicate`: Same product (including direct translations/transliterations) — warns `"This gift appears to have already been planned!"`.
-  - `similar`: Overlapping core function/purpose (e.g., *Kitchen Mixer* vs *Mixer Grinder*) — warns `"Someone may already be planning a similar gift."`.
-  - `none`: Distinct gift (e.g., *Gold Chain* vs *Gold Earrings*, or *Dinner Set* vs *Laptop*) — confirms `"Great choice! We couldn't find any similar gifts."`.
-- **Multilingual Indian Wedding Understanding**: Understands English, Hindi (Devanagari), Gujarati (Gujarati script), Hinglish, and Gujarati in Roman script while preserving the guest's exact original gift title untouched in Firestore.
-- **Budget-Aware Alternative Suggestions**: Returns 3 unique, realistic Indian wedding gift alternatives aligned with the guest's `estimatedPrice` (INR) and guaranteed not to repeat existing wishlist items.
-- **Strict Privacy & Prompt-Injection Protection**: Guest names, emails, anonymous UIDs, reservation IDs, and couple UPI details are NEVER sent to Gemini. User-supplied gift text is sanitized and wrapped as untrusted data, and Gemini JSON output is strictly validated with Zod.
-- **Graceful AI Failure Fallback**: If Gemini is unconfigured, timed out, rate-limited, or returns invalid output, the endpoint responds cleanly with `{ success: true, aiAvailable: false, conflict: { level: 'none', matchingGift: null, reason: 'Gift conflict checking is temporarily unavailable. You can continue.', alternatives: [] } }` so guests are never blocked.
-- **Optional AI Decision Metadata**: When a guest proceeds via **Add Anyway**, Phase 2's normal atomic reservation transaction or suggestion creation runs unchanged and optionally records `aiConflictLevel`, `aiMatchingGift`, `aiWarningAccepted`, and `aiCheckedAt`.
+### 3. Money Contributions (Shagun) — Manual 3-State Verification & Bulk Confirmation
+Money contributions use strictly three respectful statuses (never `"Rejected"`):
+- **`Awaiting payment check`** (`AWAITING_PAYMENT_CHECK`): Initial status after guest submission; excluded from confirmed Dream Fund totals.
+- **`Please recheck`** (`PLEASE_RECHECK`): Set when the couple taps **`Can't find this payment`**; excluded from confirmed totals and never deleted.
+- **`Received with love`** (`RECEIVED_WITH_LOVE`): Set when the couple verifies receipt and taps **`Payment received`** (individually or in bulk); adds the amount to the Dream Fund's confirmed total exactly once.
 
-### Phase 4 (Shagun Contributions, Dream Funds, Unified Couple Dashboard & PDF Export)
-- **Couple Dream Funds**: Create, edit, pause, resume, close, and safely delete empty Dream Funds (funds with any contributions cannot be deleted and return HTTP 409). Categories include `Dream Honeymoon`, `First Home Fund`, `Home Appliances`, `Dream Vacation`, `Future Savings`, `Wedding Celebration`, and `Custom Goal`.
-- **Zero-Trust Manual UPI Shagun Flow**:
-  - Couples configure their receiving **UPI ID** and **Payee Name** in Settings (`PATCH /api/weddings/:weddingId/upi`).
-  - Guests select an active Dream Fund, choose a suggested INR preset (`₹101`, `₹501`, `₹1,001`, `₹2,001`) or custom amount (up to 2 decimal places, capped by `SHAGUN_MAX_AMOUNT_INR`), add an optional blessing, and receive an NPCI UPI payment intent link (`upi://pay?...`), a scannable UPI QR code, and copyable manual UPI details.
-  - Contributions always start as `PENDING`. Guests return and submit their UPI Transaction Reference / UTR (`6–35` alphanumeric characters, duplicate-checked across the wedding, single-submission locked). **UPI links/QRs and UTR submissions never auto-confirm payments.**
-- **Couple Shagun Verification**: Under **Shagun Management**, couples filter (`All`, `Pending`, `Confirmed`, `Rejected`), sort (`Newest`, `Oldest`, `Highest`, `Lowest`), inspect full details, and manually **Confirm Payment** (atomic Firestore transaction updating `status -> CONFIRMED`, `confirmedBy`, `confirmedAt`, and incrementing `dreamFund.confirmedTotal` & `confirmedCount` exactly once) or **Reject Payment** (with optional rejection reason, excluded from totals).
-- **Unified Couple Dashboard**: 9 cohesive tabs (`Overview`, `Guests`, `Wishlist`, `Reservations`, `Guest Suggestions`, `Dream Funds`, `Shagun Management`, `Reports`, `Settings`) powered by live Firestore listeners and `GET /api/weddings/:weddingId/dashboard`, including real timestamped Recent Activity and Quick Actions.
-- **Server-Side PDF Reports**:
-  - **Confidential Wedding Report** (`GET /api/weddings/:weddingId/reports/wedding-summary`, couple-only): 5-section A4 PDF covering Wedding Summary, Guest Summary, Wishlist Summary, Shagun Summary, and Private Contribution Ledger (guest names, Dream Funds, amounts, UTRs, dates, statuses).
-  - **Guest-Safe Summary** (`GET /api/weddings/:weddingId/reports/guest-summary`, joined guest or couple): Privacy-protected A4 PDF containing only public wedding details, wishlist availability counts, and confirmed Dream Fund totals — strictly zero guest names, UTRs, blessings, or pending/rejected records.
+#### Guest Shagun Flow
+1. Guest selects an active Dream Fund, enters amount in INR, occasion, optional village/city, optional blessing, and pays via NPCI UPI intent link or scannable UPI QR code.
+2. Guest submits their UPI transaction reference (UTR) — status starts as **`Awaiting payment check`** and a live **PDF Receipt** is immediately downloadable.
+3. If the couple clicks **`Can't find this payment`**, the guest sees:
+   > *"The couple couldn't match this payment yet. Please check the transaction reference and send it again."*
+   The guest can edit **only the UPI transaction reference** (amount is immutable) and resend; the same document returns to **`Awaiting payment check`** with an updated submission timestamp.
+4. Once confirmed by the couple, the guest sees:
+   > *"Your blessing has reached the couple. Thank you."*
+   The guest's downloadable PDF receipt updates automatically to reflect **`Received with love`**.
+
+#### Couple Shagun Management & Bulk Confirmation
+- Displays Fund Summary (**Confirmed total**, **Awaiting check total**, **Please recheck count**) and **two separate sections**: **Awaiting check** and **Confirmed**.
+- Each awaiting contribution has strictly two actions: **`Payment received`** and **`Can't find this payment`**.
+- **Bulk Payment Confirmation**: Couples can select multiple awaiting contributions (or **Select all awaiting**), click **`Confirm selected payments (N)`**, confirm in a modal, and atomically update all selected contributions to **`Received with love`**. Safely handles 100+ guests, prevents double-counting on duplicate IDs or retries, and reports any skipped/failed items clearly.
+
+### 4. Chandlo Book — Read-Only Financial Ledger
+- **Single Source of Truth**: Read-only wedding ledger derived **exclusively** from wedding money contributions with status **`Received with love`** (`RECEIVED_WITH_LOVE`). Excludes awaiting payments, recheck items, and physical gifts.
+- **No Camera, Photo Upload, OCR, or Manual Editing**: All image scanning, handwriting extraction, and manual ledger editing/deletion have been removed so Chandlo Book totals always match the couple's confirmed dashboard totals 100%.
+- **Features**:
+  - Instant search across guest name, village/city, UPI transaction reference, and blessing.
+  - Filters by **Occasion** and **Dream Fund**.
+  - Financial summary strip matching dashboard totals + total received footer row.
+  - **Download CSV** (RFC-4180 UTF-8 with formula-injection protection) and **Download PDF** (formatted Chandlo Book ledger report).
+  - **Guest Receipts**: Each guest can download a PDF receipt for their own contribution only, reflecting its live verification status.
+
+### 5. AI Shagun Reciprocity Intelligence ("Family Gifting Insights")
+- **Couple-Only Historical Intelligence**: Searches confirmed Chandlo Book contributions across English, Hindi (Devanagari), and Gujarati spellings with deterministic transliteration and disambiguation (never auto-merges ambiguous families).
+- **Optional Reference Ranges**: Grounded strictly in confirmed historical records with a mandatory non-pressure cultural disclaimer; returns an honest insufficient-data notice rather than fabricating suggestions when history is sparse.
+- **Private Family Relationship Registry**: Couples can organize family aliases, villages, and relationships without ever modifying confirmed Chandlo Book amounts.
+- **Guest-Scoped Personal Summary**: Guests have a separate **My Family Gifting Insights** tab showing **only their own contributions** for the wedding plus warm Shagun etiquette guidance — never accessing the couple's Chandlo Book or other families' data.
+
+### 6. AI Gift Fairness & Privacy Guardian + Gift Privacy Settings
+- **Non-Overridable Privacy Invariants**: `hideIndividualAmounts`, `disableRankings`, and `guestsViewOwnOnly` are always enforced at the Firestore rules, backend API, and AI layers so guests are never ranked, compared, or embarrassed.
+- **Couple Privacy Controls** (Settings -> Gift Privacy Settings): Toggle optional **Anonymous Gifting** (`anonymousGiftingEnabled`) and **Collective Dream Fund Progress** (`collectiveProgressEnabled`).
+- **Deterministic Privacy Gate**: Comparison, leaderboard, ranking, and identity-unmasking questions are intercepted and blocked deterministically before ever reaching Gemini.
+
+### 7. AI Group Gift Coordinator (Voluntary Group Gifting — No Auto-Payments)
+- **Complete Voluntary Workflow**: Propose a group gift, share private invite links (`/group-gift/:token`) or invite participants, accept or decline invitations, express interest with zero financial obligation, share private voluntary preferences/commitments, withdraw commitments cleanly (recalculating funding gaps), review deterministic funding progress, and submit participant approvals.
+- **Aggregate-Only AI Assistant**: Suggests gentle funding-gap options and 3 budget-aligned gift alternatives using only aggregate totals — individual participant amounts are never exposed to other participants or Gemini.
+- **Manual UPI & Explicit Purchase Authorization**: Participants link voluntary UPI Shagun contributions (with duplicate-payment prevention) verified by the couple; once verified UPI reaches the target and participant approvals meet the policy, only the organizer or couple can explicitly authorize manual purchase. WedWish never initiates automatic charges or purchases.
 
 ---
 
-## Tech Stack
+## Roles & Permissions Matrix
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, React Router v7, `qrcode`
-- **Backend**: Node.js + Express (`server.ts`, `server/phase2Routes.ts`, `server/phase2Service.ts`, `server/conflictDetectionService.ts`, `server/geminiClient.ts`, `server/phase4Routes.ts`, `server/phase4Service.ts`, `server/pdfReportService.ts`) with `firebase-admin/auth`, `firebase-admin/firestore`, `@google/genai`, `zod`, `jspdf`, and `jspdf-autotable`
-- **Database & Auth**: Firebase Firestore & Firebase Authentication (Google + Anonymous)
-
----
-
-## Project Architecture
-
-```text
-├── server.ts                         # Express entry point, Firebase Admin init, Phase 1 + Phase 2 + Phase 3 routes
-├── server/
-│   ├── geminiClient.ts               # Server-only @google/genai client, prompt-injection hardening & JSON schema
-│   ├── conflictDetectionService.ts   # Wedding-scoped PII-free conflict checker, Zod validation, cache & fallback
-│   ├── phase2Service.ts              # Transactional wishlist, reservation, cancellation, suggestion & settings logic
-│   └── phase2Routes.ts               # Authenticated Express API endpoints for couples and guests
-├── firebase-blueprint.json           # Firestore entity schemas & collection path definitions
-├── firestore.rules                   # Zero-trust Phase 1 + Phase 2 + Phase 3 Firestore Security Rules
-├── firestore.indexes.json            # Composite Firestore indexes for reservations, gifts & suggestions
-├── tests/
-│   ├── phase2.test.ts                # 18 automated Phase 2 tests including Two-Phone Concurrent Reservation Race Test
-│   └── phase3.test.ts                # 12 automated Phase 3 acceptance tests (live Gemini, multilingual, privacy, fallback, safety)
-├── .env.example                      # Environment variable template
-└── src/
-    ├── lib/
-    │   ├── firebase.ts               # Firebase Web SDK singleton init & error mapping
-    │   ├── api.ts                    # Authenticated fetch clients for Phase 1, Phase 2 & Phase 3 endpoints
-    │   └── url.ts                    # Production-safe public URL resolver for QR codes & share links
-    ├── types/wedwish.ts              # Shared Phase 1, Phase 2 & Phase 3 TypeScript types & validators
-    ├── services/                     # Phase 1 Auth, Wedding, Invitation & Guest services
-    ├── components/
-    │   ├── dashboard/                # WishlistTab, SuggestionsTab, ReservationsTab, SettingsTab
-    │   └── guest/                    # GiftConflictModal, GuestWishlistSection, GuestReservationsSection, GuestSuggestSection
-    └── pages/                        # LandingPage, LoginPage, CreateWeddingPage, DashboardPage, PartnerInvitePage, GuestJoinPage
-```
+| Role | Physical Gifts | Money Contributions (Shagun) | Chandlo Book & Reports |
+| --- | --- | --- | --- |
+| **Couple Member** (Verified Google Auth + `memberIds`) | Create/edit/delete **unreserved** wishlist gifts; view reservations & guest gift plans; mark **`Received`**; send **preset thank-you** only | Create/manage Dream Funds; view wedding contributions; **`Payment received`** (single or bulk); **`Can't find this payment`**; cannot delete contributions | Read-only Chandlo Book (`RECEIVED_WITH_LOVE` only); CSV & PDF exports; Confidential Wedding Report PDF |
+| **Joined Guest** (Firebase Anonymous or Signed-In Auth) | Reserve wishlist gifts & plan custom gifts immediately (**`Planned with love`**); view/edit/cancel **own** unreceived plans only | Create **own** contributions (**`Awaiting payment check`**); edit **only UTR** when **`Please recheck`** (amount immutable); download **own** live PDF receipt only | No Chandlo Book access; can download Guest-Safe Summary PDF (public totals only, zero PII) |
 
 ---
 
 ## Backend API Endpoints
 
-### Couple Endpoints (Verified Google ID Token + Couple Ownership Check)
-- `POST /api/weddings/:weddingId/gifts` — Create a wishlist gift
+### Couple Endpoints (Verified Google ID Token + Wedding Member Check)
+- `POST /api/weddings/:weddingId/gifts` — Create wishlist gift
 - `GET /api/weddings/:weddingId/gifts` — List all couple wishlist gifts
-- `PATCH /api/weddings/:weddingId/gifts/:giftId` — Update gift details, visibility, or status (marking `COMPLETED` also completes any active reservation)
-- `DELETE /api/weddings/:weddingId/gifts/:giftId` — Delete an unreserved gift (blocks deleting `RESERVED` gifts)
-- `GET /api/weddings/:weddingId/reservations` — Private couple-only list of all reservations with guest names
-- `GET /api/weddings/:weddingId/suggestions` — List all guest gift suggestions
-- `POST /api/weddings/:weddingId/suggestions/:suggestionId/review` — Atomically `APPROVED` (creates wishlist gift) or `REJECTED`
-- `PATCH /api/weddings/:weddingId/settings` — Toggle `hideReservedGifts` (Surprise Mode)
+- `PATCH /api/weddings/:weddingId/gifts/:giftId` — Edit unreserved gift or mark reserved gift `COMPLETED`
+- `DELETE /api/weddings/:weddingId/gifts/:giftId` — Delete unreserved gift (blocked if `RESERVED` or `COMPLETED`)
+- `GET /api/weddings/:weddingId/reservations` — View all physical gift reservations
+- `POST /api/weddings/:weddingId/reservations/:reservationId/received` — Mark reservation **`Received`**
+- `POST /api/weddings/:weddingId/reservations/:reservationId/thank-you` — Send preset thank-you message
+- `GET /api/weddings/:weddingId/suggestions` — View all guest-planned gifts
+- `POST /api/weddings/:weddingId/suggestions/:suggestionId/received` — Mark guest-planned gift **`Received`**
+- `POST /api/weddings/:weddingId/suggestions/:suggestionId/thank-you` — Send preset thank-you message
+- `PATCH /api/weddings/:weddingId/settings` — Toggle Surprise Mode (`hideReservedGifts`)
+- `PATCH /api/weddings/:weddingId/upi` — Configure receiving UPI ID and Payee Name
+- `POST /api/weddings/:weddingId/funds` / `PATCH` / `DELETE` / `pause` / `resume` — Manage Dream Funds
+- `GET /api/weddings/:weddingId/contributions` — View wedding Shagun contributions
+- `POST /api/weddings/:weddingId/contributions/:contributionId/confirm` — **`Payment received`** (`RECEIVED_WITH_LOVE`)
+- `POST /api/weddings/:weddingId/contributions/:contributionId/recheck` — **`Can't find this payment`** (`PLEASE_RECHECK`)
+- `POST /api/weddings/:weddingId/contributions/bulk-confirm` — Bulk confirm selected awaiting payments (up to 500 per request)
+- `GET /api/weddings/:weddingId/chandlo-book?q=&fund=&occasion=` — Read-only confirmed Shagun Chandlo Book
+- `GET /api/weddings/:weddingId/chandlo-book/export.csv` — Download Chandlo Book CSV
+- `GET /api/weddings/:weddingId/chandlo-book/export.pdf` — Download Chandlo Book PDF
+- `GET /api/weddings/:weddingId/dashboard` — Unified analytics & recent activity
+- `GET /api/weddings/:weddingId/reports/wedding-summary` — Confidential Wedding Report PDF
+- `GET / POST / PATCH / DELETE /api/weddings/:weddingId/family-relationships` — Private couple family relationship registry
+- `POST /api/weddings/:weddingId/family-insights/query` — Couple-only AI Shagun Reciprocity Intelligence lookup
+- `PATCH /api/weddings/:weddingId/privacy-settings` — Update couple Gift Privacy Settings (enforcing non-overridable invariants)
 
-### Guest Endpoints (Authenticated Anonymous or Signed-In Firebase ID Token + Joined Guest Check)
-- `GET /api/weddings/:weddingId/public-gifts` — Safe guest wishlist enforcing `hideReservedGifts` and stripping all guest/reservation PII
-- `POST /api/weddings/:weddingId/gifts/check-conflict` — **Phase 3 AI gift conflict check** (wedding-scoped, PII-free, structured JSON)
-- `POST /api/weddings/:weddingId/gifts/:giftId/reserve` — Atomic transactional reservation (returns HTTP 409 on conflict; accepts optional AI decision metadata)
-- `POST /api/weddings/:weddingId/reservations/:reservationId/cancel` — Atomic cancellation for guest's own `ACTIVE` reservation
-- `GET /api/weddings/:weddingId/my-reservations` — Returns only the authenticated guest's own reservations
-- `POST /api/weddings/:weddingId/suggestions` — Submit a new `PENDING` gift suggestion (preserves original multilingual input and accepts optional AI decision metadata)
+### Guest & Shared Endpoints (Authenticated Firebase ID Token + Membership Check)
+- `GET /api/weddings/:weddingId/public-gifts` — Safe guest wishlist (zero guest/reservation PII)
+- `POST /api/weddings/:weddingId/gifts/check-conflict` — Gemini AI gift conflict check
+- `POST /api/weddings/:weddingId/gifts/:giftId/reserve` — Immediate transactional reservation (`PLANNED_WITH_LOVE`)
+- `GET /api/weddings/:weddingId/my-reservations` — Own wishlist reservations
+- `POST /api/weddings/:weddingId/reservations/:reservationId/cancel` — Cancel own unreceived reservation
+- `POST /api/weddings/:weddingId/suggestions` — Create immediate custom gift plan (`PLANNED_WITH_LOVE`)
+- `GET /api/weddings/:weddingId/my-suggestions` — Own custom gift plans
+- `PATCH /api/weddings/:weddingId/suggestions/:suggestionId` — Edit own unreceived custom gift plan
+- `POST /api/weddings/:weddingId/suggestions/:suggestionId/cancel` — Cancel own unreceived custom gift plan
+- `GET /api/weddings/:weddingId/funds` — Active Dream Funds with confirmed totals only
+- `POST /api/weddings/:weddingId/funds/:fundId/contributions` — Create Shagun contribution (`AWAITING_PAYMENT_CHECK`, optional `isAnonymous`, optional `groupGiftId`) + UPI link
+- `POST /api/weddings/:weddingId/contributions/:contributionId/submit-reference` — Submit initial UTR or resubmit corrected UTR when `PLEASE_RECHECK`
+- `GET /api/weddings/:weddingId/my-contributions` — Own Shagun contributions
+- `GET /api/weddings/:weddingId/contributions/:contributionId/receipt` — Download own live PDF receipt
+- `GET /api/weddings/:weddingId/reports/guest-summary` — Guest-safe summary PDF
+- `GET /api/weddings/:weddingId/my-family-insights` — Strictly guest-scoped personal gifting insights (caller's own contributions only)
+- `GET /api/weddings/:weddingId/privacy-settings` & `GET /collective-progress` & `POST /privacy-guardian/ask` — Privacy settings, collective totals, and Privacy Guardian assistant
+- `GET /api/group-gift-invites/:token` & `POST /api/group-gift-invites/:token/respond` — Private group gift invitation preview and accept/decline
+- `GET / POST /api/weddings/:weddingId/group-gifts`, `GET /:groupGiftId`, `POST /:groupGiftId/invitees`, `PATCH /:groupGiftId/participation`, `POST /:groupGiftId/approve`, `POST /:groupGiftId/authorize-purchase`, `POST /:groupGiftId/assistant` — AI Group Gift Coordinator workflow
 
-### Phase 4 Endpoints (Dream Funds, Shagun, Unified Dashboard & PDF Reports)
-- `PATCH /api/weddings/:weddingId/upi` — Couple: update receiving `upiId` and `receivingName`
-- `POST /api/weddings/:weddingId/funds` — Couple: create Dream Fund
-- `GET /api/weddings/:weddingId/funds` — Couple (all funds) or Guest (active & read-only closed funds with safe confirmed totals)
-- `PATCH /api/weddings/:weddingId/funds/:fundId` — Couple: update Dream Fund details or mark `CLOSED`
-- `DELETE /api/weddings/:weddingId/funds/:fundId` — Couple: delete empty Dream Fund (returns 409 if any contributions exist)
-- `POST /api/weddings/:weddingId/funds/:fundId/pause` — Couple: pause Dream Fund
-- `POST /api/weddings/:weddingId/funds/:fundId/resume` — Couple: resume paused Dream Fund
-- `POST /api/weddings/:weddingId/funds/:fundId/contributions` — Guest: create `PENDING` contribution & receive NPCI UPI URI
-- `POST /api/weddings/:weddingId/contributions/:contributionId/submit-reference` — Guest: submit unique UTR (remains `PENDING`)
-- `GET /api/weddings/:weddingId/my-contributions` — Guest: view strictly own contributions with masked UTRs
-- `GET /api/weddings/:weddingId/contributions?status=&sort=` — Couple: filterable/sortable private contribution ledger
-- `POST /api/weddings/:weddingId/contributions/:contributionId/confirm` — Couple: atomic transactional confirmation updating Dream Fund totals once
-- `POST /api/weddings/:weddingId/contributions/:contributionId/reject` — Couple: reject contribution with optional reason
-- `GET /api/weddings/:weddingId/dashboard` — Couple: unified analytics and real timestamped activity feed
-- `GET /api/weddings/:weddingId/reports/wedding-summary` — Couple-only confidential 5-section PDF report
-- `GET /api/weddings/:weddingId/reports/guest-summary` — Privacy-safe PDF summary for joined guests & couple
-
-### Phase 3 Conflict Check Endpoint Details
-
-**Endpoint**: `POST /api/weddings/:weddingId/gifts/check-conflict`  
-**Auth**: `Authorization: Bearer <Firebase ID Token>` (joined guest or couple member of `:weddingId`)
-
-**Request Body**:
-```json
-{
-  "title": "Kitchen Mixer",
-  "description": "Multi-jar mixer grinder for kitchen use",
-  "category": "Home & Kitchen",
-  "estimatedPrice": 3000,
-  "excludeGiftId": "optional-gift-id-when-checking-an-existing-wishlist-item"
-}
-```
-
-**Success Response (`200 OK`)**:
-```json
-{
-  "success": true,
-  "aiAvailable": true,
-  "conflict": {
-    "level": "similar",
-    "matchingGift": "Mixer Grinder",
-    "reason": "A mixer grinder is already planned and serves the same core kitchen function.",
-    "alternatives": [
-      "Electric Kettle",
-      "Pop-Up Toaster",
-      "Ceramic Serving Set"
-    ]
-  }
-}
-```
-
-**Graceful Fallback Response (`200 OK` when Gemini is unavailable)**:
-```json
-{
-  "success": true,
-  "aiAvailable": false,
-  "conflict": {
-    "level": "none",
-    "matchingGift": null,
-    "reason": "Gift conflict checking is temporarily unavailable. You can continue.",
-    "alternatives": []
-  }
-}
-```
+### Built-in Demo Wedding Endpoints (`WW-DEMO-2027` Only)
+- `GET /api/demo/status` — Public read-only status metadata for `WW-DEMO-2027`
+- `POST /api/demo/token/couple` — Server-issued Firebase custom token with claims `{ demoWedding: "WW-DEMO-2027", demoRole: "couple" }` (strictly isolated to `WW-DEMO-2027`, never allowed to create or access real weddings)
+- `POST /api/demo/token/guest` — Server-issued Firebase custom token for sample guest Neha Kulkarni with claims `{ demoWedding: "WW-DEMO-2027", demoRole: "guest" }`
+- `POST /api/demo/reset` — Protected, rate-limited reset endpoint requiring the authenticated demo couple token; restores `WW-DEMO-2027` idempotently without modifying any non-demo wedding records
 
 ---
 
-## Gemini API Setup (Server-Only)
-
-1. Obtain a Gemini API key from Google AI Studio.
-2. Store it securely as a **server-side** environment variable named `GEMINI_API_KEY` (in AI Studio, add it under **Settings → Secrets**; in local dev, place it in `.env`).
-3. **Never** prefix the key with `VITE_`, embed it in frontend files, or commit `.env` to version control.
-4. Optional: set `GEMINI_MODEL` if you wish to override the default low-latency `gemini-3.5-flash-lite` model.
-
----
-
-## Firestore Data Model
+## Firestore Data Model & Security Rules
 
 - `users/{uid}` — Private couple profiles (owner-only).
-- `weddings/{weddingId}` — Master wedding space (`memberIds`, `settings.hideReservedGifts`).
+- `weddings/{weddingId}` — Master wedding space (`memberIds`, `upiId`, `settings.hideReservedGifts`, `privacySettings`).
 - `weddings/{weddingId}/guests/{anonymousUid}` — Guest registrations keyed by `anonymousUid`.
-- `weddings/{weddingId}/gifts/{giftId}` — Couple wishlist gifts (`status`, `visibility`, `category`, `estimatedPrice`, etc.).
-- `weddings/{weddingId}/suggestions/{suggestionId}` — Guest-submitted gift suggestions (`PENDING` / `APPROVED` / `REJECTED`, `convertedGiftId`, plus optional AI metadata).
-- `weddings/{weddingId}/dreamFunds/{fundId}` — Couple Dream Funds (`title`, `category`, `goalAmount`, `status`, authoritative `confirmedTotal`, `confirmedCount`; client write strictly denied in `firestore.rules`).
-- `weddings/{weddingId}/contributions/{contributionId}` — Private Shagun contribution records (`amount`, `blessing`, `paymentReference`, `transactionReference`, `transactionReferenceNormalized`, `status`, confirmation/rejection audit fields; all direct client read/write strictly denied in `firestore.rules`).
-- `reservations/{reservationId}` — Private top-level collection (client read/write denied in `firestore.rules`; managed exclusively via transactional Admin SDK endpoints).
-- `weddingDirectory/{lookupKey}` — Non-sensitive public lookup entries for wedding code/ID search.
-- `partnerInvitations/{token}` — Single-use, 7-day expiring partner invitations.
+- `weddings/{weddingId}/gifts/{giftId}` — Couple wishlist items (cannot be edited/deleted once `RESERVED` or `COMPLETED`).
+- `weddings/{weddingId}/suggestions/{suggestionId}` — Guest-planned gifts (`PLANNED_WITH_LOVE | RECEIVED | CANCELLED`, `thankYouMessage`, zero approval fields).
+- `weddings/{weddingId}/dreamFunds/{fundId}` — Dream Funds with server-maintained `confirmedTotal`/`confirmedCount` (`allow write: if false`).
+- `weddings/{weddingId}/contributions/{contributionId}` — Shagun contributions (`AWAITING_PAYMENT_CHECK | PLEASE_RECHECK | RECEIVED_WITH_LOVE`, immutable `amount`, guest owner isolation, no deletes). Confirmed rows power the read-only Chandlo Book.
+- `weddings/{weddingId}/familyRelationships/{familyId}` & `familyInsights/{familyId}` — Strictly couple-only read; server Admin SDK writes only.
+- `weddings/{weddingId}/groupGifts/{groupGiftId}` (with `participants` and `approvals`) & `groupGiftInvites/{token}` — Strictly server Admin SDK only (`allow read, write: if false`) so individual commitments and invite tokens are never exposed to unauthorized clients.
+- `reservations/{reservationId}` — Server-only physical gift reservations (`allow read, write: if false` for clients).
+- `weddingDirectory/{lookupKey}` & `partnerInvitations/{token}` — Non-PII guest lookup and single-use partner invites.
+- Legacy standalone `/chandloBooks` collections have been removed and fall back to Firestore's global default-deny rule.
 
 ---
 
-## Real-Device UPI Testing Checklist
+## Legacy Data Migration (`server/migrationHelper.ts`)
 
-1. Configure your real receiving **UPI ID** (e.g., `yourname@okhdfcbank`) and **Payee Name** in **Dashboard → Settings**.
-2. Create an active Dream Fund in **Dashboard → Dream Funds**.
-3. Open the Guest Join URL on a mobile phone, enter a guest name, open **Send Shagun**, select the fund, and choose ₹1 (or ₹101) to test.
-4. Test both **Pay with UPI App** (`upi://pay?...`) and **Scan UPI QR Code** (some UPI apps restrict intent links for personal non-merchant UPI IDs; scanning the QR code or copying the UPI ID works across all apps).
-5. After paying in your UPI app, copy the 12-digit UTR / UPI Transaction Reference from the receipt and submit it in WedWish — verify status stays **Pending Verification**.
-6. In **Dashboard → Shagun Management**, confirm receipt in your bank/UPI app and click **Confirm Payment** — verify Dream Fund progress updates immediately.
+If upgrading an existing WedWish Firestore database from earlier phases, run the idempotent helper `migrateWeddingLegacyRecords(db, weddingId)` exported from `server/migrationHelper.ts`:
+- Maps legacy statuses safely (`ACTIVE -> PLANNED_WITH_LOVE`, `COMPLETED -> RECEIVED`, legacy suggestion `PENDING/APPROVED/REJECTED -> PLANNED_WITH_LOVE`, legacy contribution `PENDING -> AWAITING_PAYMENT_CHECK`, `CONFIRMED -> RECEIVED_WITH_LOVE`, `REJECTED -> PLEASE_RECHECK`).
+- Strips obsolete approval/rejection fields (`approved`, `rejected`, `reviewedAt`, `reviewedBy`, `convertedGiftId`, `rejectedAt`, `rejectedBy`, `rejectionReason`).
+- Recalculates each Dream Fund's `confirmedTotal` and `confirmedCount` accurately from `RECEIVED_WITH_LOVE` contributions.
+- **Never deletes** any existing users, weddings, gift plans, or contributions.
 
 ---
 
-## Local Setup, Firebase Deployment & Testing
+## Local Setup, Testing & Deployment
 
-1. **Install dependencies**
+1. **Install dependencies**:
    ```bash
    npm install
    ```
-
-2. **Configure environment variables**
-   Copy `.env.example` to `.env` and populate `APP_URL`, `VITE_FIREBASE_*`, server-only `GEMINI_API_KEY`, and optional `SHAGUN_MAX_AMOUNT_INR` (default `500000`).
-
-3. **Firebase Console & IAM Setup**
-   - Enable **Google** and **Anonymous** providers under **Authentication → Sign-in method**.
-   - Deploy updated Firestore Security Rules (`firestore.rules`) and composite indexes (`firestore.indexes.json`) to your Firebase project:
-     ```bash
-     firebase deploy --only firestore:rules,firestore:indexes
-     ```
-   - Grant **Cloud Datastore User (`roles/datastore.user`)** in GCP IAM on your Firebase project to the server runtime service account so the Firebase Admin SDK can execute transactional reservation and Shagun confirmation writes using Application Default Credentials.
-
-4. **Run all automated Phase 2, Phase 3 & Phase 4 tests**
+2. **Environment variables**: Copy `.env.example` to `.env` and configure `APP_URL`, `VITE_FIREBASE_*`, server-only `GEMINI_API_KEY`, optional `SHAGUN_MAX_AMOUNT_INR`, and optional `FIREBASE_SERVICE_ACCOUNT_ID`.
+3. **Firebase Admin SDK IAM Roles (for backend Firestore + Demo Custom Tokens)**:
+   - Grant the runtime service account least-privilege roles on your Firebase/GCP project:
+     - `roles/datastore.user` (for Admin SDK Firestore reads/writes & idempotent startup auto-seeding of `WW-DEMO-2027`)
+     - `roles/iam.serviceAccountTokenCreator` (for `getAuth().createCustomToken(...)` used by the demo couple dashboard and Neha Kulkarni sample guest entry)
+   - Never commit or embed service account JSON keys in the repository; the backend uses Application Default Credentials (ADC).
+4. **Deploy Firestore Security Rules**:
+   ```bash
+   firebase deploy --only firestore:rules
+   ```
+5. **Run automated test suites** (Phases 2–6 + Demo Wedding):
    ```bash
    npm test
    ```
-
-5. **Lint TypeScript and Firestore Security Rules**
+6. **Lint TypeScript & Firestore Security Rules**:
    ```bash
    npm run lint
    npm run lint:rules
    ```
-
-6. **Run development server / production build**
+7. **Build & Run**:
    ```bash
    npm run dev
    npm run build && NODE_ENV=production npm start
    ```
-

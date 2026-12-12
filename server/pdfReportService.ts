@@ -1,6 +1,15 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import type { CoupleReportPayload, GuestSafeSummaryPayload } from './phase4Service.ts';
+import {
+  CONTRIBUTION_GUEST_MESSAGES,
+  CONTRIBUTION_STATUS_LABELS,
+} from '../src/types/wedwish.ts';
+import type {
+  ChandloBookReportPayload,
+  CoupleReportPayload,
+  GuestContributionReceiptPayload,
+  GuestSafeSummaryPayload,
+} from './phase4Service.ts';
 
 // Warm WedWish editorial RGB palette
 const COLORS = {
@@ -11,6 +20,7 @@ const COLORS = {
   ivory: [250, 247, 242] as [number, number, number],
   border: [230, 221, 211] as [number, number, number],
   white: [255, 255, 255] as [number, number, number],
+  green: [47, 107, 72] as [number, number, number],
 };
 
 /**
@@ -69,7 +79,6 @@ function drawPageHeader(
 ): number {
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  // Top warm ivory header band
   doc.setFillColor(...COLORS.ivory);
   doc.rect(0, 0, pageWidth, 34, 'F');
 
@@ -77,7 +86,6 @@ function drawPageHeader(
   doc.setLineWidth(0.4);
   doc.line(0, 34, pageWidth, 34);
 
-  // WedWish Brand Mark
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(...COLORS.gold);
@@ -123,11 +131,11 @@ function applyPageFooters(doc: jsPDF, generatedAt: string, reportLabel: string):
 }
 
 /**
- * Generates the authorized Couple Wedding Report PDF (5 dedicated sections across pages):
+ * Generates the authorized Couple Wedding Report PDF:
  * Page 1: Wedding Summary
  * Page 2: Guest Summary
- * Page 3: Wishlist Summary
- * Page 4: Shagun Summary
+ * Page 3: Physical Gifts Summary (Planned with love & Received — never mixed into money totals)
+ * Page 4: Shagun & Dream Funds Summary (Received with love / Awaiting payment check / Please recheck)
  * Page 5+: Private Contribution Details
  */
 export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Buffer {
@@ -135,9 +143,7 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const coupleLabel = `${sanitizePdfText(dashboard.wedding.partner1Name, 40)} & ${sanitizePdfText(dashboard.wedding.partner2Name, 40)}`;
 
-  // --------------------------------------------------------------------------
   // PAGE 1: WEDDING SUMMARY
-  // --------------------------------------------------------------------------
   let y = drawPageHeader(
     doc,
     'Wedding Summary Report',
@@ -202,20 +208,20 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
         `${dashboard.guests.totalRegistered} registered guests (${dashboard.guests.joinedLast7Days} joined in the last 7 days)`,
       ],
       [
-        'Wishlist',
-        `${dashboard.wishlist.totalGifts} total gifts · ${dashboard.wishlist.availableGifts} available · ${dashboard.wishlist.reservedGifts} reserved · ${dashboard.wishlist.completedGifts} completed`,
+        'Physical Gifts',
+        `${dashboard.wishlist.totalGifts} wishlist items (${dashboard.wishlist.availableGifts} available, ${dashboard.wishlist.reservedGifts} planned with love, ${dashboard.wishlist.completedGifts} received) · ${dashboard.wishlist.plannedSuggestions} guest-planned, ${dashboard.wishlist.receivedSuggestions} received`,
       ],
       [
         'Dream Funds',
         `${dashboard.shagun.dreamFundCount} funds · Goal ${formatPdfInr(dashboard.shagun.totalGoalAmount)} · Overall progress ${Math.min(100, dashboard.shagun.overallProgressPercent)}%`,
       ],
       [
-        'Confirmed Shagun',
-        `${formatPdfInr(dashboard.shagun.totalConfirmedAmount)} across ${dashboard.shagun.confirmedTransactionCount} confirmed transaction(s)`,
+        'Confirmed Shagun (Received with love)',
+        `${formatPdfInr(dashboard.shagun.totalConfirmedAmount)} across ${dashboard.shagun.confirmedTransactionCount} confirmed payment(s)`,
       ],
       [
-        'Pending Verification',
-        `${formatPdfInr(dashboard.shagun.totalPendingAmount)} (${dashboard.shagun.pendingTransactionCount} pending)`,
+        'Awaiting Payment Check',
+        `${formatPdfInr(dashboard.shagun.totalAwaitingCheckAmount)} (${dashboard.shagun.awaitingCheckCount} awaiting check · ${dashboard.shagun.pleaseRecheckCount} marked please recheck)`,
       ],
     ],
     headStyles: { fillColor: COLORS.gold, textColor: COLORS.white, fontStyle: 'bold' },
@@ -223,9 +229,7 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
     margin: { left: 14, right: 14, bottom: 20 },
   });
 
-  // --------------------------------------------------------------------------
   // PAGE 2: GUEST SUMMARY
-  // --------------------------------------------------------------------------
   doc.addPage();
   y = drawPageHeader(
     doc,
@@ -281,14 +285,12 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
     });
   }
 
-  // --------------------------------------------------------------------------
-  // PAGE 3: WISHLIST SUMMARY
-  // --------------------------------------------------------------------------
+  // PAGE 3: PHYSICAL GIFTS SUMMARY (SEPARATE FROM FINANCIAL TOTALS)
   doc.addPage();
   y = drawPageHeader(
     doc,
-    'Wishlist Summary',
-    'Overview of couple wishlist gifts and guest gift suggestions',
+    'Physical Gifts & Wishlist Summary',
+    'Wishlist items and guest-planned physical gifts (excluded from financial totals)',
     coupleLabel,
   );
 
@@ -299,8 +301,8 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
     body: [
       ['Total Wishlist Gifts', String(dashboard.wishlist.totalGifts)],
       ['Available Gifts', String(dashboard.wishlist.availableGifts)],
-      ['Reserved Gifts', String(dashboard.wishlist.reservedGifts)],
-      ['Completed / Received Gifts', String(dashboard.wishlist.completedGifts)],
+      ['Planned with love (Reserved)', String(dashboard.wishlist.reservedGifts)],
+      ['Received Gifts', String(dashboard.wishlist.completedGifts)],
       ['Unavailable Gifts', String(dashboard.wishlist.unavailableGifts)],
       [
         'Surprise Mode (Hide Reserved Gifts)',
@@ -319,16 +321,15 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
   doc.setTextColor(...COLORS.charcoal);
-  doc.text('Guest Gift Suggestions Summary', 14, afterWishlistY + 12);
+  doc.text('Guest-Planned Gift Ideas', 14, afterWishlistY + 12);
 
   autoTable(doc, {
     startY: afterWishlistY + 16,
     theme: 'grid',
-    head: [['Suggestion Status', 'Count']],
+    head: [['Gift Plan Status', 'Count']],
     body: [
-      ['Pending Couple Review', String(dashboard.wishlist.pendingSuggestions)],
-      ['Approved & Added to Wishlist', String(dashboard.wishlist.approvedSuggestions)],
-      ['Rejected', String(dashboard.wishlist.rejectedSuggestions)],
+      ['Planned with love', String(dashboard.wishlist.plannedSuggestions)],
+      ['Received', String(dashboard.wishlist.receivedSuggestions)],
     ],
     headStyles: { fillColor: COLORS.gold, textColor: COLORS.white, fontStyle: 'bold' },
     styles: { fontSize: 9.5, cellPadding: 3.5, textColor: COLORS.charcoal },
@@ -336,14 +337,12 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
     margin: { left: 14, right: 14, bottom: 22 },
   });
 
-  // --------------------------------------------------------------------------
-  // PAGE 4: SHAGUN SUMMARY
-  // --------------------------------------------------------------------------
+  // PAGE 4: SHAGUN & DREAM FUNDS SUMMARY
   doc.addPage();
   y = drawPageHeader(
     doc,
     'Shagun & Dream Funds Summary',
-    'Authoritative confirmed totals and verification pipeline (couple-only)',
+    'Confirmed financial totals and payment check overview (couple-only)',
     coupleLabel,
   );
 
@@ -352,21 +351,21 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
     theme: 'grid',
     head: [['Shagun Metric', 'Amount / Value']],
     body: [
-      ['Total Confirmed Shagun', formatPdfInr(dashboard.shagun.totalConfirmedAmount)],
-      ['Confirmed Transactions', String(dashboard.shagun.confirmedTransactionCount)],
       [
-        'Pending Verification (Excluded from Public Totals)',
-        `${formatPdfInr(dashboard.shagun.totalPendingAmount)} (${dashboard.shagun.pendingTransactionCount} pending)`,
+        'Confirmed Shagun (Received with love)',
+        formatPdfInr(dashboard.shagun.totalConfirmedAmount),
+      ],
+      ['Confirmed Payments', String(dashboard.shagun.confirmedTransactionCount)],
+      [
+        'Awaiting Payment Check (Excluded from Fund Totals)',
+        `${formatPdfInr(dashboard.shagun.totalAwaitingCheckAmount)} (${dashboard.shagun.awaitingCheckCount} awaiting check)`,
       ],
       [
-        'Rejected Contributions (Excluded from Totals)',
-        `${formatPdfInr(dashboard.shagun.totalRejectedAmount)} (${dashboard.shagun.rejectedTransactionCount} rejected)`,
+        'Please Recheck (Waiting for Updated Reference)',
+        `${dashboard.shagun.pleaseRecheckCount} contribution(s)`,
       ],
       ['Combined Dream Fund Goals', formatPdfInr(dashboard.shagun.totalGoalAmount)],
-      [
-        'Overall Goal Progress',
-        `${Math.min(100, dashboard.shagun.overallProgressPercent)}%`,
-      ],
+      ['Overall Goal Progress', `${Math.min(100, dashboard.shagun.overallProgressPercent)}%`],
     ],
     headStyles: { fillColor: COLORS.charcoal, textColor: COLORS.white, fontStyle: 'bold' },
     styles: { fontSize: 9.5, cellPadding: 3.5, textColor: COLORS.charcoal },
@@ -412,9 +411,7 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
     });
   }
 
-  // --------------------------------------------------------------------------
   // PAGE 5+: CONTRIBUTION DETAILS (PRIVATE COUPLE LEDGER)
-  // --------------------------------------------------------------------------
   doc.addPage();
   y = drawPageHeader(
     doc,
@@ -439,7 +436,7 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
         formatPdfInr(c.amount),
         sanitizePdfText(c.transactionReference || 'Awaiting UTR', 35),
         formatPdfDate(c.submittedAt),
-        c.status,
+        CONTRIBUTION_STATUS_LABELS[c.status] || c.status,
       ]),
       headStyles: { fillColor: COLORS.charcoal, textColor: COLORS.white, fontStyle: 'bold' },
       styles: {
@@ -449,12 +446,12 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
         overflow: 'linebreak',
       },
       columnStyles: {
-        0: { cellWidth: 32 },
-        1: { cellWidth: 32 },
-        2: { cellWidth: 25, halign: 'right' },
-        3: { cellWidth: 36 },
-        4: { cellWidth: 24 },
-        5: { cellWidth: 21 },
+        0: { cellWidth: 30 },
+        1: { cellWidth: 30 },
+        2: { cellWidth: 24, halign: 'right' },
+        3: { cellWidth: 34 },
+        4: { cellWidth: 23 },
+        5: { cellWidth: 31 },
       },
       margin: { left: 14, right: 14, bottom: 22 },
     });
@@ -465,15 +462,213 @@ export function generateCoupleWeddingReportPdf(payload: CoupleReportPayload): Bu
 }
 
 /**
+ * Generates the read-only Chandlo Book Financial Report PDF.
+ * Includes strictly confirmed ("Received with love") money contributions matching
+ * the couple dashboard totals and any active occasion/fund/search filters.
+ */
+export function generateChandloBookReportPdf(payload: ChandloBookReportPayload): Buffer {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const coupleLabel = `${sanitizePdfText(payload.wedding.partner1Name, 40)} & ${sanitizePdfText(payload.wedding.partner2Name, 40)}`;
+
+  const occasionLabel = payload.filterOccasion && payload.filterOccasion !== 'ALL'
+    ? payload.filterOccasion
+    : 'All Occasions';
+  const fundLabel = payload.filterFund && payload.filterFund !== 'ALL'
+    ? payload.filterFund
+    : 'All Dream Funds';
+
+  let y = drawPageHeader(
+    doc,
+    'Chandlo Book Financial Ledger',
+    'Confirmed Shagun Contributions Only (Received with love)',
+    coupleLabel,
+  );
+
+  autoTable(doc, {
+    startY: y,
+    theme: 'grid',
+    head: [['Ledger Report Summary', 'Details']],
+    body: [
+      ['Wedding', `${coupleLabel} (${formatPdfDate(payload.wedding.weddingDate)})`],
+      ['Selected Occasion', occasionLabel],
+      ['Selected Fund', fundLabel],
+      ['Report Generated On', formatPdfDateTime(payload.generatedAt)],
+      ['Total Confirmed Contributions', String(payload.summary.filteredCount)],
+      ['Total Confirmed Amount', formatPdfInr(payload.summary.filteredAmount)],
+    ],
+    headStyles: { fillColor: COLORS.charcoal, textColor: COLORS.white, fontStyle: 'bold' },
+    styles: { fontSize: 9.5, cellPadding: 3.2, textColor: COLORS.charcoal },
+    alternateRowStyles: { fillColor: COLORS.ivory },
+    margin: { left: 14, right: 14, bottom: 18 },
+  });
+
+  const afterSummaryY =
+    (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 110;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(...COLORS.charcoal);
+  doc.text('Confirmed Chandlo Records', 14, afterSummaryY + 11);
+
+  if (payload.entries.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(...COLORS.muted);
+    doc.text(
+      'No confirmed contributions match the selected filters yet.',
+      14,
+      afterSummaryY + 19,
+    );
+  } else {
+    const bodyRows = payload.entries.map((entry, idx) => [
+      String(idx + 1),
+      sanitizePdfText(entry.guestName, 36),
+      sanitizePdfText(entry.village || '—', 24),
+      sanitizePdfText(entry.occasion || 'Wedding', 22),
+      sanitizePdfText(entry.fundTitle, 28),
+      sanitizePdfText(entry.transactionReference || '—', 28),
+      formatPdfDate(entry.confirmedAt || entry.submittedAt),
+      formatPdfInr(entry.amount),
+    ]);
+
+    bodyRows.push([
+      '',
+      'TOTAL',
+      '',
+      '',
+      `${payload.summary.filteredCount} confirmed`,
+      '',
+      '',
+      formatPdfInr(payload.summary.filteredAmount),
+    ]);
+
+    autoTable(doc, {
+      startY: afterSummaryY + 15,
+      theme: 'striped',
+      head: [['#', 'Guest Name', 'Village / City', 'Occasion', 'Fund', 'UTR Ref', 'Date', 'Amount']],
+      body: bodyRows,
+      headStyles: { fillColor: COLORS.gold, textColor: COLORS.white, fontStyle: 'bold' },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.6,
+        textColor: COLORS.charcoal,
+        overflow: 'linebreak',
+      },
+      columnStyles: {
+        0: { cellWidth: 9 },
+        1: { cellWidth: 28 },
+        2: { cellWidth: 22 },
+        3: { cellWidth: 20 },
+        4: { cellWidth: 26 },
+        5: { cellWidth: 29 },
+        6: { cellWidth: 22 },
+        7: { cellWidth: 26, halign: 'right' },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === bodyRows.length - 1) {
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fillColor = COLORS.ivory;
+          data.cell.styles.textColor = COLORS.charcoal;
+        }
+      },
+      margin: { left: 14, right: 14, bottom: 22 },
+    });
+  }
+
+  applyPageFooters(doc, payload.generatedAt, 'Chandlo Book Financial Ledger');
+  return Buffer.from(doc.output('arraybuffer'));
+}
+
+/**
+ * Generates a guest-specific downloadable PDF receipt reflecting their contribution's
+ * live payment status, amount, blessing, occasion, fund, and UPI transaction reference.
+ */
+export function generateGuestContributionReceiptPdf(
+  payload: GuestContributionReceiptPayload,
+): Buffer {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const coupleLabel = `${sanitizePdfText(payload.wedding.partner1Name, 40)} & ${sanitizePdfText(payload.wedding.partner2Name, 40)}`;
+  const c = payload.contribution;
+  const statusLabel = CONTRIBUTION_STATUS_LABELS[c.status] || c.status;
+  const statusMessage = CONTRIBUTION_GUEST_MESSAGES[c.status] || '';
+
+  const y = drawPageHeader(
+    doc,
+    'Shagun Contribution Receipt',
+    `Personal Guest Receipt · ${coupleLabel}`,
+    coupleLabel,
+  );
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.setTextColor(...COLORS.charcoal);
+  doc.text(formatPdfInr(c.amount), 14, y + 6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  if (c.status === 'RECEIVED_WITH_LOVE') {
+    doc.setTextColor(...COLORS.green);
+  } else {
+    doc.setTextColor(...COLORS.gold);
+  }
+  doc.text(`Status: ${statusLabel}`, 14, y + 14);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...COLORS.muted);
+  doc.text(sanitizePdfText(statusMessage, 180), 14, y + 21, { maxWidth: 180 });
+
+  const rows: Array<[string, string]> = [
+    ['Wedding', coupleLabel],
+    ['Wedding Date', formatPdfDate(payload.wedding.weddingDate)],
+    ['Guest Name', sanitizePdfText(payload.guestName, 80)],
+    ['Occasion', sanitizePdfText(c.occasion || 'Wedding', 60)],
+    ['Dream Fund', sanitizePdfText(c.fundTitle, 80)],
+    ['Contribution Amount', formatPdfInr(c.amount)],
+    ['Payment Status', statusLabel],
+    ['UPI Transaction Reference (UTR)', sanitizePdfText(c.transactionReference || 'Not submitted yet', 40)],
+    ['WedWish Reference', sanitizePdfText(c.paymentReference, 40)],
+    ['Submitted On', formatPdfDateTime(c.submittedAt)],
+  ];
+
+  if (c.confirmedAt && c.status === 'RECEIVED_WITH_LOVE') {
+    rows.push(['Confirmed On', formatPdfDateTime(c.confirmedAt)]);
+  }
+  if (c.village) {
+    rows.push(['Village / City', sanitizePdfText(c.village, 80)]);
+  }
+  if (c.blessing) {
+    rows.push(['Your Blessing', sanitizePdfText(c.blessing, 300)]);
+  }
+
+  autoTable(doc, {
+    startY: y + 32,
+    theme: 'grid',
+    head: [['Receipt Detail', 'Information']],
+    body: rows,
+    headStyles: { fillColor: COLORS.charcoal, textColor: COLORS.white, fontStyle: 'bold' },
+    styles: { fontSize: 9.5, cellPadding: 3.5, textColor: COLORS.charcoal, overflow: 'linebreak' },
+    alternateRowStyles: { fillColor: COLORS.ivory },
+    columnStyles: {
+      0: { cellWidth: 62, fontStyle: 'bold' },
+    },
+    margin: { left: 14, right: 14, bottom: 22 },
+  });
+
+  applyPageFooters(doc, payload.generatedAt, 'Guest Shagun Receipt');
+  return Buffer.from(doc.output('arraybuffer'));
+}
+
+/**
  * Generates the privacy-safe Guest Summary PDF.
  * Strictly excludes guest names, transaction references, individual contributions,
- * private blessings, pending amounts, and rejected details.
+ * private blessings, and unchecked contribution amounts.
  */
 export function generateGuestSafeReportPdf(payload: GuestSafeSummaryPayload): Buffer {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const coupleLabel = `${sanitizePdfText(payload.wedding.partner1Name, 40)} & ${sanitizePdfText(payload.wedding.partner2Name, 40)}`;
 
-  let y = drawPageHeader(
+  const y = drawPageHeader(
     doc,
     'Wedding Celebration Summary',
     'Guest-Safe Public Summary · Confirmed Totals Only',
@@ -494,13 +689,13 @@ export function generateGuestSafeReportPdf(payload: GuestSafeSummaryPayload): Bu
     y + 12,
   );
 
-  autoTable(doc, {
-    startY: y + 19,
-    theme: 'grid',
-    head: [['Celebration Highlights', 'Confirmed Public Summary']],
-    body: [
-      ['Public Wishlist Items Available', String(payload.wishlistSummary.availableGifts)],
-      ['Active / Completed Dream Funds', String(payload.shagunSummary.dreamFundCount)],
+  const highlightRows: Array<[string, string]> = [
+    ['Public Wishlist Items Available', String(payload.wishlistSummary.availableGifts)],
+    ['Active / Completed Dream Funds', String(payload.shagunSummary.dreamFundCount)],
+  ];
+
+  if (payload.shagunSummary.collectiveProgressEnabled) {
+    highlightRows.push(
       ['Combined Dream Fund Goals', formatPdfInr(payload.shagunSummary.totalGoalAmount)],
       ['Total Confirmed Shagun Collected', formatPdfInr(payload.shagunSummary.totalConfirmedAmount)],
       [
@@ -511,7 +706,19 @@ export function generateGuestSafeReportPdf(payload: GuestSafeSummaryPayload): Bu
         'Overall Goal Progress',
         `${Math.min(100, payload.shagunSummary.overallProgressPercent)}%`,
       ],
-    ],
+    );
+  } else {
+    highlightRows.push([
+      'Collective Fund Progress',
+      'Hidden by couple privacy settings (individual contributions always remain private)',
+    ]);
+  }
+
+  autoTable(doc, {
+    startY: y + 19,
+    theme: 'grid',
+    head: [['Celebration Highlights', 'Confirmed Public Summary']],
+    body: highlightRows,
     headStyles: { fillColor: COLORS.charcoal, textColor: COLORS.white, fontStyle: 'bold' },
     styles: { fontSize: 9.5, cellPadding: 3.5, textColor: COLORS.charcoal },
     alternateRowStyles: { fillColor: COLORS.ivory },
@@ -526,7 +733,16 @@ export function generateGuestSafeReportPdf(payload: GuestSafeSummaryPayload): Bu
   doc.setTextColor(...COLORS.charcoal);
   doc.text('Dream Funds Confirmed Progress', 14, afterSummaryY + 12);
 
-  if (payload.shagunSummary.funds.length === 0) {
+  if (!payload.shagunSummary.collectiveProgressEnabled) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(...COLORS.muted);
+    doc.text(
+      'Collective Dream Fund progress totals are currently turned off in the couple privacy settings.',
+      14,
+      afterSummaryY + 20,
+    );
+  } else if (payload.shagunSummary.funds.length === 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.setTextColor(...COLORS.muted);

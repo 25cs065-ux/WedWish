@@ -1,5 +1,6 @@
 import {
   signInAnonymously,
+  signInWithCustomToken,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -169,3 +170,11 @@ export async function signOutCurrentUser(): Promise<void> {
   assertFirebaseReady();
   await firebaseSignOut(auth);
 }
+
+export async function signInWithDemoCustomToken(customToken: string): Promise<User> {
+  assertFirebaseReady();
+  const credential = await signInWithCustomToken(auth, customToken);
+  await credential.user.getIdToken(true);
+  return credential.user;
+}
+

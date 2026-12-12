@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Check,
   Coins,
   Copy,
@@ -10,8 +11,11 @@ import {
   Link2,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
   UserPlus,
   Users,
+  UsersRound,
 } from 'lucide-react';
 import { WeddingQRCode } from '../WeddingQRCode';
 import { downloadCoupleWeddingReportPdf } from '../../lib/api';
@@ -48,6 +52,10 @@ interface UnifiedOverviewTabProps {
       | 'suggestions'
       | 'dreamFunds'
       | 'shagun'
+      | 'chandlo'
+      | 'familyInsights'
+      | 'privacyGuardian'
+      | 'groupGifts'
       | 'reports'
       | 'settings',
   ) => void;
@@ -89,9 +97,11 @@ export function UnifiedOverviewTab({
   const wishlist = dashboard?.wishlist;
   const recentActivity = dashboard?.recentActivity || [];
   const overallProgress = Math.min(100, Math.max(0, shagun?.overallProgressPercent ?? 0));
-  const totalConfirmed = shagun?.totalConfirmedAmount ?? funds.reduce((s, f) => s + f.confirmedTotal, 0);
-  const totalPending = shagun?.totalPendingAmount ?? 0;
-  const totalRejected = shagun?.totalRejectedAmount ?? 0;
+  const totalConfirmed =
+    shagun?.totalConfirmedAmount ?? funds.reduce((s, f) => s + f.confirmedTotal, 0);
+  const totalAwaitingCheck = shagun?.totalAwaitingCheckAmount ?? 0;
+  const awaitingCheckCount = shagun?.awaitingCheckCount ?? 0;
+  const pleaseRecheckCount = shagun?.pleaseRecheckCount ?? 0;
   const totalGoal = shagun?.totalGoalAmount ?? funds.reduce((s, f) => s + f.goalAmount, 0);
 
   return (
@@ -102,7 +112,8 @@ export function UnifiedOverviewTab({
           <div>
             <h2 className="font-display text-2xl font-semibold text-[#221E1C]">Quick Actions</h2>
             <p className="text-xs sm:text-sm text-[#6E635C]">
-              Manage your wishlist, Dream Funds, Shagun verifications, and PDF keepsake reports.
+              Manage your wishlist, Dream Funds, Shagun payment checks, Chandlo Book, and PDF
+              reports.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -129,6 +140,38 @@ export function UnifiedOverviewTab({
             >
               <HeartHandshake className="w-4 h-4 text-[#9A784C]" />
               <span>View Shagun</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('chandlo')}
+              className="min-h-[42px] px-4 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-xs sm:text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4 text-[#9A784C]" />
+              <span>Chandlo Book</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('familyInsights')}
+              className="min-h-[42px] px-4 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-xs sm:text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-[#9A784C]" />
+              <span>Family Insights</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('groupGifts')}
+              className="min-h-[42px] px-4 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-xs sm:text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <UsersRound className="w-4 h-4 text-[#9A784C]" />
+              <span>Group Gifts</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('privacyGuardian')}
+              className="min-h-[42px] px-4 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-xs sm:text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#9A784C]" />
+              <span>Privacy Guardian</span>
             </button>
             <button
               type="button"
@@ -172,7 +215,7 @@ export function UnifiedOverviewTab({
               onClick={() => onNavigateTab('shagun')}
               className="text-xs font-medium text-[#9A784C] hover:text-[#221E1C] whitespace-nowrap cursor-pointer"
             >
-              Verify Pending →
+              Check Payments →
             </button>
           </div>
 
@@ -183,26 +226,24 @@ export function UnifiedOverviewTab({
                 {formatInrPrice(totalConfirmed)}
               </p>
               <p className="text-xs text-[#7A6E66] tabular-nums">
-                {shagun?.confirmedTransactionCount ?? 0} verified
+                {shagun?.confirmedTransactionCount ?? 0} received with love
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#7A6E66]">Pending (Private)</p>
+              <p className="text-xs text-[#7A6E66]">Awaiting check</p>
               <p className="mt-1 text-xl font-semibold text-[#8C6226] tabular-nums">
-                {formatInrPrice(totalPending)}
+                {formatInrPrice(totalAwaitingCheck)}
               </p>
               <p className="text-xs text-[#7A6E66] tabular-nums">
-                {shagun?.pendingTransactionCount ?? 0} awaiting review
+                {awaitingCheckCount} to verify
               </p>
             </div>
             <div>
-              <p className="text-xs text-[#7A6E66]">Rejected</p>
+              <p className="text-xs text-[#7A6E66]">Please recheck</p>
               <p className="mt-1 text-xl font-semibold text-[#6E635C] tabular-nums">
-                {formatInrPrice(totalRejected)}
+                {pleaseRecheckCount}
               </p>
-              <p className="text-xs text-[#7A6E66] tabular-nums">
-                {shagun?.rejectedTransactionCount ?? 0} excluded
-              </p>
+              <p className="text-xs text-[#7A6E66]">Awaiting updated ref</p>
             </div>
             <div>
               <p className="text-xs text-[#7A6E66]">Dream Funds</p>
@@ -237,7 +278,7 @@ export function UnifiedOverviewTab({
           <div>
             <p className="text-xs font-medium text-[#9A784C]">Celebration Snapshot</p>
             <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#221E1C]">
-              Guests &amp; Wishlist
+              Guests &amp; Physical Gifts
             </h2>
 
             <div className="mt-5 grid grid-cols-2 gap-4">
@@ -256,15 +297,17 @@ export function UnifiedOverviewTab({
                   {wishlist?.totalGifts ?? 0}
                 </p>
                 <p className="text-xs text-[#7A6E66] tabular-nums">
-                  {wishlist?.availableGifts ?? 0} available · {wishlist?.reservedGifts ?? 0} reserved
+                  {wishlist?.availableGifts ?? 0} available · {wishlist?.reservedGifts ?? 0} planned
                 </p>
               </div>
               <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#ECE3D8]">
-                <p className="text-xs text-[#7A6E66]">Pending Suggestions</p>
+                <p className="text-xs text-[#7A6E66]">Guest-Planned Gifts</p>
                 <p className="mt-1 text-xl font-semibold text-[#221E1C] tabular-nums">
-                  {wishlist?.pendingSuggestions ?? 0}
+                  {wishlist?.plannedSuggestions ?? 0}
                 </p>
-                <p className="text-xs text-[#7A6E66]">Awaiting review</p>
+                <p className="text-xs text-[#7A6E66] tabular-nums">
+                  {wishlist?.receivedSuggestions ?? 0} received
+                </p>
               </div>
               <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#ECE3D8]">
                 <p className="text-xs text-[#7A6E66]">Surprise Mode</p>
@@ -543,8 +586,8 @@ export function UnifiedOverviewTab({
               <div className="mt-6 pt-6 border-t border-[#ECE3D8] text-center py-8 px-4">
                 <p className="text-sm font-medium text-[#221E1C]">No recent wedding activity yet</p>
                 <p className="mt-1 text-xs sm:text-sm text-[#6E635C] max-w-md mx-auto">
-                  Guest arrivals, gift reservations, suggestions, and Shagun contributions will
-                  appear here automatically as they happen.
+                  Guest arrivals, planned gifts, and Shagun contributions will appear here
+                  automatically as they happen.
                 </p>
               </div>
             ) : (

@@ -1,8 +1,9 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { verifyGuestSessionOnServer } from '../lib/api';
+import { fetchDemoSessionMe, logoutDemoSession, verifyGuestSessionOnServer } from '../lib/api';
 import { auth, db, handleFirestoreError, isFirebaseConfigured, OperationType } from '../lib/firebase';
-import { signInGuestAnonymously } from './authService';
+import { signInGuestAnonymously, signOutCurrentUser } from './authService';
 import {
+  DEMO_COUPLE_CLAIM_KEY,
   normalizeLookupCode,
   VALIDATION_RULES,
   type GuestRecord,
@@ -81,8 +82,33 @@ export async function joinWeddingAsGuest(
     });
   }
 
-  // Authenticate anonymously via Firebase signInAnonymously(auth) if no active session exists.
+  // If currently signed into any demo persona (custom-token OR server-backed anonymous demo session),
+  // revoke and sign out first so "Continue with my name" creates a fresh, separate anonymous guest record.
   let activeUser = auth.currentUser;
+  if (activeUser) {
+    let isDemoActive = false;
+    try {
+      const tokenRes = await activeUser.getIdTokenResult();
+      if (tokenRes.claims[DEMO_COUPLE_CLAIM_KEY] !== undefined) {
+        isDemoActive = true;
+      } else if (activeUser.isAnonymous) {
+        const idToken = await activeUser.getIdToken();
+        const serverSession = await fetchDemoSessionMe(idToken).catch(() => null);
+        if (serverSession?.active) {
+          isDemoActive = true;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+    if (isDemoActive) {
+      await logoutDemoSession();
+      await signOutCurrentUser();
+      activeUser = null;
+    }
+  }
+
+  // Authenticate anonymously via Firebase signInAnonymously(auth) if no active session exists.
   if (!activeUser) {
     activeUser = await signInGuestAnonymously();
   }

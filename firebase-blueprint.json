@@ -39,6 +39,10 @@
           "enum": ["couple", "partner"],
           "description": "Role of the authenticated user within WedWish."
         },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only on seeded built-in demo wedding documents."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -138,6 +142,31 @@
           "type": "object",
           "description": "Couple-controlled wedding settings including hideReservedGifts (boolean, default true)."
         },
+        "privacySettings": {
+          "type": "object",
+          "description": "Couple-controlled Gift Privacy Settings with non-overridable cross-guest isolation invariants (hideIndividualAmounts=true, disableRankings=true, guestsViewOwnOnly=true)."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional wedding city or location."
+        },
+        "ceremonies": {
+          "type": "array",
+          "description": "Optional list of wedding ceremony labels (e.g., Roka, Haldi, Mehendi, Sangeet, Wedding, Reception)."
+        },
+        "presetThankYouMessages": {
+          "type": "array",
+          "description": "Optional preset thank-you message templates configured for physical gift acknowledgements."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only on the built-in demo wedding WW-DEMO-2027."
+        },
+        "demoSeedVersion": {
+          "type": "number",
+          "description": "Idempotent seed version marker for WW-DEMO-2027."
+        },
         "status": {
           "type": "string",
           "enum": ["active", "archived"],
@@ -221,6 +250,15 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Creator UID."
         },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional wedding city shown on guest lookup card."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only for WW-DEMO-2027 directory lookup entries."
+        },
         "status": {
           "type": "string",
           "enum": ["active", "archived"],
@@ -275,6 +313,20 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Firebase Auth UID of the guest."
+        },
+        "relationshipLabel": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional relationship label for the guest."
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional guest city or hometown."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only for seeded WW-DEMO-2027 guest records."
         },
         "joinedAt": {
           "type": "string",
@@ -456,6 +508,15 @@
           "enum": ["AVAILABLE", "RESERVED", "COMPLETED", "UNAVAILABLE"],
           "description": "Current reservation lifecycle status of the gift."
         },
+        "ceremony": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional wedding ceremony tag."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only for seeded WW-DEMO-2027 gifts."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -484,7 +545,7 @@
     },
     "Reservation": {
       "title": "Reservation",
-      "description": "Private server-only reservation record linking a gift to the reserving guest. Direct client access is strictly denied.",
+      "description": "Private server-only physical gift reservation record accepted immediately as PLANNED_WITH_LOVE. Direct client access is strictly denied.",
       "type": "object",
       "properties": {
         "reservationId": {
@@ -517,18 +578,33 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "CANCELLED", "COMPLETED"],
-          "description": "Reservation status."
+          "enum": ["PLANNED_WITH_LOVE", "RECEIVED", "CANCELLED"],
+          "description": "Immediate physical gift plan status (no approval stage)."
         },
         "reservedAt": {
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp when reserved."
         },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when couple marked the gift received."
+        },
         "cancelledAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Optional server timestamp when cancelled."
+          "description": "Optional server timestamp when guest cancelled before receipt."
+        },
+        "thankYouMessage": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional preset thank-you message sent by the couple."
+        },
+        "thankYouSentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when the couple sent a thank-you message."
         },
         "aiConflictLevel": {
           "type": "string",
@@ -554,7 +630,7 @@
     },
     "GiftSuggestion": {
       "title": "GiftSuggestion",
-      "description": "Guest-submitted gift suggestion pending couple review and optional one-time conversion into an official wishlist gift.",
+      "description": "Guest-planned physical gift accepted immediately as PLANNED_WITH_LOVE (no couple approval workflow). Guests can edit or cancel until marked RECEIVED; couple can only view, mark RECEIVED, or send a preset thank-you.",
       "type": "object",
       "properties": {
         "suggestionId": {
@@ -562,7 +638,7 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Unique suggestion document ID."
+          "description": "Unique guest gift plan document ID."
         },
         "weddingId": {
           "type": "string",
@@ -575,7 +651,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120,
-          "description": "Suggested gift name."
+          "description": "Planned gift name."
         },
         "category": {
           "type": "string",
@@ -589,7 +665,7 @@
             "Personal Care",
             "Other"
           ],
-          "description": "Suggested category."
+          "description": "Gift category."
         },
         "estimatedPrice": {
           "type": "number",
@@ -598,7 +674,7 @@
         "description": {
           "type": "string",
           "maxLength": 600,
-          "description": "Optional suggestion note."
+          "description": "Optional gift plan note."
         },
         "productUrl": {
           "type": "string",
@@ -610,37 +686,47 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the suggesting guest."
+          "description": "Firebase Auth UID of the guest who planned this gift."
         },
         "status": {
           "type": "string",
-          "enum": ["PENDING", "APPROVED", "REJECTED"],
-          "description": "Review status with terminal locking after APPROVED or REJECTED."
-        },
-        "convertedGiftId": {
-          "type": "string",
-          "maxLength": 128,
-          "description": "Gift ID created when approved, preventing duplicate conversion."
+          "enum": ["PLANNED_WITH_LOVE", "RECEIVED", "CANCELLED"],
+          "description": "Physical gift lifecycle status with no approval step."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of suggestion creation."
+          "description": "Server timestamp of gift plan creation."
         },
-        "reviewedAt": {
+        "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of couple review."
+          "description": "Server timestamp of last update."
         },
-        "reviewedBy": {
+        "receivedAt": {
           "type": "string",
-          "maxLength": 128,
-          "description": "Firebase Auth UID of the reviewing couple member."
+          "format": "date-time",
+          "description": "Optional server timestamp when couple marked the gift received."
+        },
+        "cancelledAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when guest cancelled before receipt."
+        },
+        "thankYouMessage": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional preset thank-you message sent by the couple."
+        },
+        "thankYouSentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when couple sent a thank-you message."
         },
         "aiConflictLevel": {
           "type": "string",
           "enum": ["duplicate", "similar", "none"],
-          "description": "Optional AI conflict level observed prior to suggestion submission."
+          "description": "Optional AI conflict level observed prior to submission."
         },
         "aiMatchingGift": {
           "type": "string",
@@ -655,6 +741,10 @@
           "type": "string",
           "format": "date-time",
           "description": "Optional timestamp when AI conflict checking ran."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only for seeded WW-DEMO-2027 gift plans."
         }
       },
       "required": [
@@ -671,7 +761,7 @@
     },
     "DreamFund": {
       "title": "DreamFund",
-      "description": "Couple-created wedding financial goal storing authoritative confirmed Shagun totals and counts.",
+      "description": "Couple-created wedding financial goal storing authoritative RECEIVED_WITH_LOVE Shagun totals and counts (server-maintained only).",
       "type": "object",
       "properties": {
         "fundId": {
@@ -728,11 +818,11 @@
         },
         "confirmedTotal": {
           "type": "number",
-          "description": "Authoritative sum of CONFIRMED contributions in INR (server-maintained only)."
+          "description": "Authoritative sum of RECEIVED_WITH_LOVE contributions in INR (server-maintained only)."
         },
         "confirmedCount": {
           "type": "number",
-          "description": "Authoritative count of CONFIRMED contributions (server-maintained only)."
+          "description": "Authoritative count of RECEIVED_WITH_LOVE contributions (server-maintained only)."
         },
         "createdAt": {
           "type": "string",
@@ -762,7 +852,7 @@
     },
     "Contribution": {
       "title": "Contribution",
-      "description": "Private Shagun contribution record managed strictly via authenticated backend Firebase Admin SDK transactions.",
+      "description": "Shagun money contribution record using manual 3-state payment verification (AWAITING_PAYMENT_CHECK, PLEASE_RECHECK, RECEIVED_WITH_LOVE). Confirmed entries power the read-only Chandlo Book.",
       "type": "object",
       "properties": {
         "contributionId": {
@@ -795,12 +885,22 @@
         },
         "amount": {
           "type": "number",
-          "description": "Monetary contribution amount in INR (up to 2 decimal places)."
+          "description": "Immutable monetary contribution amount in INR (up to 2 decimal places)."
         },
         "blessing": {
           "type": "string",
           "maxLength": 400,
           "description": "Optional private wedding blessing from the guest."
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional village or city for the wedding Chandlo Book ledger."
+        },
+        "occasion": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Occasion label (e.g., Wedding, Engagement, Sangeet)."
         },
         "paymentReference": {
           "type": "string",
@@ -814,38 +914,51 @@
         },
         "status": {
           "type": "string",
-          "enum": ["PENDING", "CONFIRMED", "REJECTED"],
-          "description": "Manual couple verification status."
+          "enum": ["AWAITING_PAYMENT_CHECK", "RECEIVED_WITH_LOVE", "PLEASE_RECHECK"],
+          "description": "Manual payment verification status."
         },
         "submittedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when contribution was submitted."
+          "description": "Server timestamp when contribution or recheck UTR was submitted."
         },
         "confirmedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when confirmed by a couple member."
+          "description": "Server timestamp when confirmed as RECEIVED_WITH_LOVE by a couple member."
         },
         "confirmedBy": {
           "type": "string",
           "maxLength": 128,
           "description": "UID of the confirming couple member."
         },
-        "rejectedAt": {
+        "recheckRequestedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when rejected by a couple member."
+          "description": "Server timestamp when the couple marked the payment as PLEASE_RECHECK."
         },
-        "rejectedBy": {
+        "recheckRequestedBy": {
           "type": "string",
           "maxLength": 128,
-          "description": "UID of the rejecting couple member."
+          "description": "UID of the couple member who requested a payment reference recheck."
         },
-        "rejectionReason": {
+        "isAnonymous": {
+          "type": "boolean",
+          "description": "Optional flag indicating the guest chose anonymous gifting (hidden publicly/from other guests; couple retains UPI details for verification)."
+        },
+        "groupGiftId": {
           "type": "string",
-          "maxLength": 300,
-          "description": "Optional reason provided by the couple on rejection."
+          "maxLength": 128,
+          "description": "Optional parent Group Gift proposal ID when this UPI contribution pays a participant's share."
+        },
+        "transactionReferenceNormalized": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Normalized uppercase alphanumeric UTR used for duplicate reference checks."
+        },
+        "isDemo": {
+          "type": "boolean",
+          "description": "True only for seeded WW-DEMO-2027 contributions."
         }
       },
       "required": [
@@ -855,10 +968,290 @@
         "guestId",
         "amount",
         "blessing",
+        "village",
+        "occasion",
         "paymentReference",
         "status",
         "submittedAt"
       ]
+    },
+    "FamilyRelationship": {
+      "title": "FamilyRelationship",
+      "description": "Couple-managed family relationship profile used by AI Shagun Reciprocity Intelligence without altering original Chandlo Book contribution amounts.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique family profile document ID."
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "description": "Parent wedding ID."
+        },
+        "canonicalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Primary family or elder display name."
+        },
+        "aliases": {
+          "type": "array",
+          "description": "Optional alternate spellings or script variations."
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional ancestral village or city."
+        },
+        "relationshipType": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Family relationship label (e.g., Maternal Uncle, Family Friend)."
+        },
+        "closeness": {
+          "type": "string",
+          "enum": ["immediate_family", "extended_family", "close_friend", "community"],
+          "description": "Closeness tier for cultural context."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional private couple notes."
+        },
+        "linkedGuestIds": {
+          "type": "array",
+          "description": "Optional guest UIDs manually associated with this family."
+        },
+        "linkedContributionIds": {
+          "type": "array",
+          "description": "Optional confirmed contribution IDs manually associated with this family."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["familyId", "weddingId", "canonicalName", "closeness", "createdAt", "updatedAt"]
+    },
+    "FamilyInsight": {
+      "title": "FamilyInsight",
+      "description": "Couple-only cached reciprocity insight derived strictly from confirmed Chandlo Book contributions.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "matchingConfidence": {
+          "type": "string",
+          "enum": ["High", "Medium", "Low"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["familyId", "weddingId", "matchingConfidence", "updatedAt"]
+    },
+    "GroupGiftProposal": {
+      "title": "GroupGiftProposal",
+      "description": "Private server-enforced group gift proposal coordinated among invited participants.",
+      "type": "object",
+      "properties": {
+        "groupGiftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "organizerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "giftName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "targetAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PLANNING", "READY_FOR_APPROVAL", "FINALIZED", "PURCHASE_AUTHORIZED", "CANCELLED"]
+        },
+        "purchaseAuthorized": {
+          "type": "boolean"
+        },
+        "inviteToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["groupGiftId", "weddingId", "organizerUid", "giftName", "targetAmount", "status", "purchaseAuthorized", "inviteToken", "createdAt", "updatedAt"]
+    },
+    "GroupGiftParticipant": {
+      "title": "GroupGiftParticipant",
+      "description": "Private server-enforced participant state separating invitation, interest, proposed amount, committed amount, approval, and verified UPI payment.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "groupGiftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "invitationStatus": {
+          "type": "string",
+          "enum": ["INVITED", "ACCEPTED", "DECLINED"]
+        },
+        "interestStatus": {
+          "type": "string",
+          "enum": ["NONE", "INTERESTED", "COMMITTED", "WITHDRAWN"]
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "DECLINED"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["NOT_STARTED", "AWAITING_PAYMENT_CHECK", "PLEASE_RECHECK", "RECEIVED_WITH_LOVE"]
+        }
+      },
+      "required": ["userId", "groupGiftId", "displayName", "invitationStatus", "interestStatus", "approvalStatus", "paymentStatus"]
+    },
+    "GroupGiftApproval": {
+      "title": "GroupGiftApproval",
+      "description": "Explicit participant approval audit record for a group gift proposal.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "groupGiftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "decision": {
+          "type": "string",
+          "enum": ["APPROVED", "DECLINED"]
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "groupGiftId", "decision", "decidedAt"]
+    },
+    "GroupGiftInvite": {
+      "title": "GroupGiftInvite",
+      "description": "Private server-only lookup index mapping a cryptographic invite token to its weddingId and groupGiftId.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "weddingId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "groupGiftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["token", "weddingId", "groupGiftId", "createdAt"]
+    },
+    "DemoSession": {
+      "title": "DemoSession",
+      "description": "Private server-only session record binding an anonymous Firebase Auth UID exclusively to WW-DEMO-2027 couple or sample-guest exploration when custom-token signing is unavailable.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "weddingId": {
+          "type": "string",
+          "enum": ["WW-DEMO-2027"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["couple", "guest"]
+        },
+        "effectiveUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "isDemo": {
+          "type": "boolean"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "weddingId", "role", "effectiveUid", "isDemo", "expiresAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -880,19 +1273,47 @@
     },
     "/weddings/{weddingId}/suggestions/{suggestionId}": {
       "schema": { "$ref": "#/entities/GiftSuggestion" },
-      "description": "Guest-submitted gift suggestions pending couple approval or rejection."
+      "description": "Guest-planned physical gifts accepted immediately as PLANNED_WITH_LOVE (no approval stage)."
     },
     "/weddings/{weddingId}/dreamFunds/{fundId}": {
       "schema": { "$ref": "#/entities/DreamFund" },
-      "description": "Wedding Dream Funds with authoritative confirmed Shagun aggregates."
+      "description": "Wedding Dream Funds with authoritative RECEIVED_WITH_LOVE Shagun aggregates."
     },
     "/weddings/{weddingId}/contributions/{contributionId}": {
       "schema": { "$ref": "#/entities/Contribution" },
-      "description": "Private Shagun contribution records managed exclusively via Firebase Admin SDK."
+      "description": "Shagun money contributions with strict guest-owner isolation, immutable amount, and couple-only manual verification. Confirmed rows power the read-only Chandlo Book."
+    },
+    "/weddings/{weddingId}/familyRelationships/{familyId}": {
+      "schema": { "$ref": "#/entities/FamilyRelationship" },
+      "description": "Couple-only family relationship profiles used by AI Shagun Reciprocity Intelligence."
+    },
+    "/weddings/{weddingId}/familyInsights/{familyId}": {
+      "schema": { "$ref": "#/entities/FamilyInsight" },
+      "description": "Couple-only cached AI reciprocity insights derived from confirmed Chandlo Book entries."
+    },
+    "/weddings/{weddingId}/groupGifts/{groupGiftId}": {
+      "schema": { "$ref": "#/entities/GroupGiftProposal" },
+      "description": "Private server-enforced group gift proposals accessible only via authenticated backend routes."
+    },
+    "/weddings/{weddingId}/groupGifts/{groupGiftId}/participants/{userId}": {
+      "schema": { "$ref": "#/entities/GroupGiftParticipant" },
+      "description": "Private server-enforced participant records with strict per-user contribution amount isolation."
+    },
+    "/weddings/{weddingId}/groupGifts/{groupGiftId}/approvals/{userId}": {
+      "schema": { "$ref": "#/entities/GroupGiftApproval" },
+      "description": "Private server-enforced explicit approval records for group gift proposals."
+    },
+    "/weddings/{weddingId}/demoSessions/{sessionUid}": {
+      "schema": { "$ref": "#/entities/DemoSession" },
+      "description": "Private server-only demo session bindings strictly scoped to WW-DEMO-2027."
+    },
+    "/groupGiftInvites/{token}": {
+      "schema": { "$ref": "#/entities/GroupGiftInvite" },
+      "description": "Private server-only invite token index for group gift onboarding."
     },
     "/reservations/{reservationId}": {
       "schema": { "$ref": "#/entities/Reservation" },
-      "description": "Private server-only gift reservations accessible exclusively through Firebase Admin SDK."
+      "description": "Private server-only physical gift reservations accessible exclusively through Firebase Admin SDK."
     },
     "/weddingDirectory/{lookupKey}": {
       "schema": { "$ref": "#/entities/WeddingDirectoryEntry" },

@@ -7,7 +7,6 @@ interface FirebaseRuntimeConfig {
   apiKey: string;
   authDomain: string;
   projectId: string;
-  storageBucket: string;
   messagingSenderId: string;
   appId: string;
   firestoreDatabaseId?: string;
@@ -23,7 +22,6 @@ function buildFirebaseConfig(): FirebaseRuntimeConfig {
       apiKey: envApiKey,
       authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || `${envProjectId}.firebaseapp.com`,
       projectId: envProjectId,
-      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || '',
       messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '',
       appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim() || '',
       firestoreDatabaseId: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() || '(default)',
@@ -35,7 +33,6 @@ function buildFirebaseConfig(): FirebaseRuntimeConfig {
     apiKey: appletConfig.apiKey,
     authDomain: appletConfig.authDomain,
     projectId: appletConfig.projectId,
-    storageBucket: appletConfig.storageBucket,
     messagingSenderId: appletConfig.messagingSenderId,
     appId: appletConfig.appId,
     firestoreDatabaseId: appletConfig.firestoreDatabaseId,

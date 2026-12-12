@@ -14,6 +14,8 @@ interface GuestSuggestSectionProps {
   coupleLabel: string;
   prefilledGiftName?: string;
   onPrefillConsumed?: () => void;
+  onCreated?: () => Promise<void>;
+  onGoToPlans?: () => void;
 }
 
 const CLIENT_FALLBACK_CONFLICT: CheckGiftConflictResponse = {
@@ -32,6 +34,8 @@ export function GuestSuggestSection({
   coupleLabel,
   prefilledGiftName,
   onPrefillConsumed,
+  onCreated,
+  onGoToPlans,
 }: GuestSuggestSectionProps) {
   const [giftName, setGiftName] = useState('');
   const [category, setCategory] = useState<GiftCategory>('Home & Kitchen');
@@ -108,7 +112,6 @@ export function GuestSuggestSection({
       description: parsed.description,
     });
 
-    // Avoid redundant Gemini calls if the guest hasn't edited the gift inputs since the last check.
     if (lastCheckedKeyRef.current === checkKey && lastCheckedResultRef.current) {
       setConflictAnalysis(lastCheckedResultRef.current);
       setConflictModalOpen(true);
@@ -130,7 +133,6 @@ export function GuestSuggestSection({
       setConflictAnalysis(analysis);
       setConflictModalOpen(true);
     } catch {
-      // Never block suggestion submission if conflict checking fails.
       setConflictAnalysis(CLIENT_FALLBACK_CONFLICT);
       setConflictModalOpen(true);
     } finally {
@@ -152,7 +154,6 @@ export function GuestSuggestSection({
       (analysis?.conflict.level === 'duplicate' || analysis?.conflict.level === 'similar');
 
     try {
-      // Preserve the guest's original gift title (including Hindi/Gujarati/Hinglish) in Firestore.
       await submitGuestGiftSuggestion(weddingId, {
         ...parsed,
         aiConflictLevel: analysis?.aiAvailable ? analysis.conflict.level : undefined,
@@ -168,9 +169,10 @@ export function GuestSuggestSection({
       setEstimatedPrice('');
       setDescription('');
       setProductUrl('');
+      await onCreated?.();
     } catch (err) {
       setConflictModalOpen(false);
-      setError(err instanceof Error ? err.message : 'Unable to submit your gift suggestion.');
+      setError(err instanceof Error ? err.message : 'Unable to save your gift plan.');
     } finally {
       setSubmitting(false);
     }
@@ -178,7 +180,6 @@ export function GuestSuggestSection({
 
   const handlePickAnother = () => {
     setConflictModalOpen(false);
-    // Keep description, category, estimated price, and product URL intact so guest can tweak title.
     window.setTimeout(() => {
       nameInputRef.current?.focus();
       nameInputRef.current?.select();
@@ -200,26 +201,40 @@ export function GuestSuggestSection({
       <div className="flex items-start justify-between gap-4 pb-6 border-b border-[#ECE3D8]">
         <div>
           <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#221E1C]">
-            Suggest a Gift
+            Plan a Custom Gift
           </h2>
           <p className="mt-1 text-sm text-[#5E544E]">
-            Have a thoughtful gift idea not yet on the list? Enter it in English, Hindi, Gujarati,
-            or Hinglish — we&apos;ll quietly check for duplicates before sending it to {coupleLabel}
-            .
+            Planning a thoughtful gift for {coupleLabel} that isn&apos;t on the wishlist? Enter it
+            in English, Hindi, Gujarati, or Hinglish—we&apos;ll quietly check for duplicates and
+            save it right away as &ldquo;Planned with love&rdquo;.
           </p>
         </div>
         <Lightbulb className="w-5 h-5 text-[#9A784C] shrink-0 mt-1" />
       </div>
 
       {submittedTitle && (
-        <div className="mt-5 p-4 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6] text-sm text-[#2F6B48] flex items-start gap-2.5">
-          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-medium">Suggestion sent to {coupleLabel}!</p>
-            <p className="mt-0.5 text-xs">
-              &ldquo;{submittedTitle}&rdquo; is now awaiting review by the couple.
-            </p>
+        <div className="mt-5 p-4 rounded-xl bg-[#EEF6F0] border border-[#CFE5D6] text-sm text-[#2F6B48] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-medium">
+                &ldquo;{submittedTitle}&rdquo; is saved as &ldquo;Planned with love&rdquo;!
+              </p>
+              <p className="mt-0.5 text-xs">
+                {coupleLabel} can now see your planned gift. You can edit or cancel it anytime
+                under My Gift Plans before it is marked received.
+              </p>
+            </div>
           </div>
+          {onGoToPlans && (
+            <button
+              type="button"
+              onClick={onGoToPlans}
+              className="text-xs font-semibold underline underline-offset-2 text-[#2F6B48] whitespace-nowrap cursor-pointer"
+            >
+              View My Gift Plans
+            </button>
+          )}
         </div>
       )}
 
@@ -306,7 +321,7 @@ export function GuestSuggestSection({
             maxLength={600}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Share why you think the couple will love this gift"
+            placeholder="Share a quick note about your gift"
             className="w-full px-4 py-3 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
           />
         </div>
@@ -339,7 +354,7 @@ export function GuestSuggestSection({
           ) : (
             <>
               <Sparkles className="w-4 h-4" />
-              <span>Check &amp; Submit Gift Suggestion</span>
+              <span>Check &amp; Plan This Gift</span>
             </>
           )}
         </button>
@@ -350,7 +365,7 @@ export function GuestSuggestSection({
         proposedTitle={giftName.trim()}
         analysis={conflictAnalysis}
         confirming={submitting}
-        confirmLabel="Submit Suggestion"
+        confirmLabel="Save Gift Plan"
         onProceed={() => void handleConfirmSaveSuggestion()}
         onPickAnother={handlePickAnother}
         onSelectAlternative={handleSelectAlternative}

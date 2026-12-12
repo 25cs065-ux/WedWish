@@ -16,15 +16,19 @@ import {
 } from 'lucide-react';
 import {
   createGuestContribution,
+  downloadGuestContributionReceiptPdf,
   downloadGuestSafeSummaryPdf,
   submitGuestTransactionReference,
 } from '../../lib/api';
 import {
+  CHANDLO_COMMON_OCCASIONS,
+  CONTRIBUTION_STATUS_LABELS,
   SUGGESTED_SHAGUN_AMOUNTS,
   VALIDATION_RULES,
   formatInrPrice,
   type CreatedContributionResponse,
   type DreamFund,
+  type GiftPrivacySettings,
   type WeddingUpiPublicInfo,
 } from '../../types/wedwish';
 
@@ -33,6 +37,7 @@ interface GuestShagunSectionProps {
   guestName: string;
   funds: DreamFund[];
   upi: WeddingUpiPublicInfo | null;
+  privacySettings?: GiftPrivacySettings | null;
   loading: boolean;
   onRefresh: () => Promise<void>;
   onGoToContributions: () => void;
@@ -45,6 +50,7 @@ export function GuestShagunSection({
   guestName,
   funds,
   upi,
+  privacySettings,
   loading,
   onRefresh,
   onGoToContributions,
@@ -55,7 +61,11 @@ export function GuestShagunSection({
   // Step 1 form state
   const [amountInput, setAmountInput] = useState<string>('501');
   const [isCustomAmount, setIsCustomAmount] = useState(false);
+  const [occasion, setOccasion] = useState<string>('Wedding');
+  const [village, setVillage] = useState('');
   const [blessing, setBlessing] = useState('');
+  const [inlineUtr, setInlineUtr] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
   const [creating, setCreating] = useState(false);
 
   // Step 2 payment & UTR state
@@ -65,6 +75,7 @@ export function GuestShagunSection({
   const [submittingUtr, setSubmittingUtr] = useState(false);
   const [submissionMessage, setSubmissionMessage] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [downloadingReceipt, setDownloadingReceipt] = useState(false);
 
   const [modalError, setModalError] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -108,7 +119,11 @@ export function GuestShagunSection({
     setStep('details');
     setAmountInput('501');
     setIsCustomAmount(false);
+    setOccasion('Wedding');
+    setVillage('');
     setBlessing('');
+    setInlineUtr('');
+    setIsAnonymous(false);
     setCreatedSession(null);
     setUtrInput('');
     setSubmissionMessage('');
@@ -140,7 +155,9 @@ export function GuestShagunSection({
 
     const parsed = Number(amountInput);
     if (!Number.isFinite(parsed) || parsed < VALIDATION_RULES.CONTRIBUTION_MIN_INR) {
-      setModalError(`Please enter a valid Shagun amount of at least ₹${VALIDATION_RULES.CONTRIBUTION_MIN_INR}.`);
+      setModalError(
+        `Please enter a valid Shagun amount of at least ₹${VALIDATION_RULES.CONTRIBUTION_MIN_INR}.`,
+      );
       return;
     }
     if (parsed > maxAmount) {
@@ -152,14 +169,38 @@ export function GuestShagunSection({
       return;
     }
 
+    const cleanInlineUtr = inlineUtr.trim();
+    if (
+      cleanInlineUtr &&
+      (cleanInlineUtr.length < VALIDATION_RULES.UTR_MIN ||
+        cleanInlineUtr.length > VALIDATION_RULES.UTR_MAX ||
+        !VALIDATION_RULES.UTR_PATTERN.test(cleanInlineUtr))
+    ) {
+      setModalError(
+        `UPI Transaction Reference / UTR must be ${VALIDATION_RULES.UTR_MIN}–${VALIDATION_RULES.UTR_MAX} alphanumeric characters (no spaces).`,
+      );
+      return;
+    }
+
     setCreating(true);
     try {
       const response = await createGuestContribution(weddingId, selectedFund.fundId, {
         amount: Math.round(parsed * 100) / 100,
         blessing: blessing.trim(),
+        village: village.trim(),
+        occasion: occasion.trim() || 'Wedding',
+        transactionReference: cleanInlineUtr || undefined,
+        isAnonymous: privacySettings?.anonymousGiftingEnabled === false ? false : isAnonymous,
       });
       setCreatedSession(response);
-      setStep('pay');
+      if (cleanInlineUtr) {
+        setSubmissionMessage(
+          'Your Shagun details have been shared and are awaiting a quick payment check by the couple.',
+        );
+        setStep('submitted');
+      } else {
+        setStep('pay');
+      }
       await onRefresh();
     } catch (err) {
       setModalError(
@@ -196,7 +237,7 @@ export function GuestShagunSection({
       );
       setSubmissionMessage(
         res.message ||
-          'Your Shagun submission has been received. The couple will verify your contribution.',
+          'Your Shagun details have been shared and are awaiting a quick payment check by the couple.',
       );
       setStep('submitted');
       await onRefresh();
@@ -206,6 +247,22 @@ export function GuestShagunSection({
       );
     } finally {
       setSubmittingUtr(false);
+    }
+  };
+
+  const handleDownloadReceipt = async () => {
+    if (!createdSession || downloadingReceipt) return;
+    setDownloadingReceipt(true);
+    setModalError(null);
+    try {
+      await downloadGuestContributionReceiptPdf(
+        weddingId,
+        createdSession.contribution.contributionId,
+      );
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Unable to download receipt PDF.');
+    } finally {
+      setDownloadingReceipt(false);
     }
   };
 
@@ -233,7 +290,7 @@ export function GuestShagunSection({
             </h2>
             <p className="mt-1 text-sm text-[#5E544E] max-w-2xl">
               Contribute towards a Dream Fund chosen by the couple via any UPI app. Progress bars
-              reflect confirmed contributions verified by the couple.
+              reflect payments confirmed as &ldquo;Received with love&rdquo; by the couple.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -283,7 +340,7 @@ export function GuestShagunSection({
             </h3>
             <p className="mt-2 text-sm text-[#6E635C] max-w-md mx-auto">
               The couple hasn&apos;t published any Shagun Dream Funds yet. You can still browse
-              their gift wishlist or suggest a thoughtful gift.
+              their gift wishlist or plan a custom gift.
             </p>
           </div>
         ) : (
@@ -348,7 +405,7 @@ export function GuestShagunSection({
                         <div className="flex items-baseline justify-between gap-2 text-sm">
                           <span className="font-semibold text-[#221E1C] tabular-nums">
                             {formatInrPrice(fund.confirmedTotal)}{' '}
-                            <span className="text-xs font-normal text-[#6E635C]">collected</span>
+                            <span className="text-xs font-normal text-[#6E635C]">confirmed</span>
                           </span>
                           <span className="text-xs text-[#6E635C] tabular-nums">
                             Goal: {formatInrPrice(fund.goalAmount)}
@@ -421,7 +478,7 @@ export function GuestShagunSection({
                     ? 'Step 1 of 2 · Blessing Details'
                     : step === 'pay'
                       ? 'Step 2 of 2 · Complete UPI & Enter UTR'
-                      : 'Submission Received'}
+                      : 'Shagun Shared'}
                 </p>
                 <h3
                   id="shagun-modal-title"
@@ -450,9 +507,9 @@ export function GuestShagunSection({
               </div>
             )}
 
-            {/* STEP 1: Amount & Blessing */}
+            {/* STEP 1: Amount, Occasion, Village, Blessing & Optional Direct UTR */}
             {step === 'details' && (
-              <form onSubmit={handleStartContribution} className="mt-5 space-y-5">
+              <form onSubmit={handleStartContribution} className="mt-5 space-y-4">
                 <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#ECE3D8] flex items-center justify-between text-xs sm:text-sm">
                   <span className="text-[#6E635C]">Contributing as</span>
                   <span className="font-semibold text-[#221E1C]">{guestName}</span>
@@ -521,7 +578,48 @@ export function GuestShagunSection({
                         setAmountInput(e.target.value);
                       }}
                       placeholder="Enter amount (e.g., 1100)"
-                      className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-base font-medium text-[#221E1C] tabular-nums focus:outline-none focus:border-[#9A784C]"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-base font-medium text-[#221E1C] tabular-nums focus:outline-none focus:border-[#9A784C]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="shagun-occasion-input"
+                      className="block text-xs font-medium text-[#5E544E] mb-1"
+                    >
+                      Occasion
+                    </label>
+                    <select
+                      id="shagun-occasion-input"
+                      value={occasion}
+                      onChange={(e) => setOccasion(e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
+                    >
+                      {CHANDLO_COMMON_OCCASIONS.map((occ) => (
+                        <option key={occ} value={occ}>
+                          {occ}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="shagun-village-input"
+                      className="block text-xs font-medium text-[#5E544E] mb-1"
+                    >
+                      Village / City (Optional)
+                    </label>
+                    <input
+                      id="shagun-village-input"
+                      type="text"
+                      maxLength={VALIDATION_RULES.CHANDLO_VILLAGE_MAX}
+                      value={village}
+                      onChange={(e) => setVillage(e.target.value)}
+                      placeholder="e.g., Ahmedabad, Jaipur"
+                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
                     />
                   </div>
                 </div>
@@ -529,25 +627,59 @@ export function GuestShagunSection({
                 <div>
                   <label
                     htmlFor="shagun-blessing-input"
-                    className="block text-xs font-medium text-[#5E544E] mb-1.5"
+                    className="block text-xs font-medium text-[#5E544E] mb-1"
                   >
                     Blessing / Message (Optional)
                   </label>
                   <textarea
                     id="shagun-blessing-input"
-                    rows={3}
+                    rows={2}
                     maxLength={VALIDATION_RULES.BLESSING_MAX}
                     value={blessing}
                     onChange={(e) => setBlessing(e.target.value)}
                     placeholder="Wishing you a lifetime of love, laughter, and joy together!"
-                    className="w-full p-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
+                    className="w-full p-3 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
                   />
                 </div>
 
+                <div>
+                  <label
+                    htmlFor="shagun-inline-utr"
+                    className="block text-xs font-medium text-[#5E544E] mb-1"
+                  >
+                    Already paid via UPI? Enter UTR Reference (Optional)
+                  </label>
+                  <input
+                    id="shagun-inline-utr"
+                    type="text"
+                    maxLength={VALIDATION_RULES.UTR_MAX}
+                    value={inlineUtr}
+                    onChange={(e) => setInlineUtr(e.target.value)}
+                    placeholder="Leave blank to open UPI QR / app in next step"
+                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF7F2] border border-[#DDD1C4] text-sm font-mono-code text-[#221E1C] focus:outline-none focus:border-[#9A784C]"
+                  />
+                </div>
+
+                {privacySettings?.anonymousGiftingEnabled !== false && (
+                  <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isAnonymous}
+                      onChange={(e) => setIsAnonymous(e.target.checked)}
+                      className="mt-0.5 rounded border-[#D8CBBF]"
+                    />
+                    <span className="text-xs text-[#5E544E] leading-relaxed">
+                      <strong className="text-[#221E1C]">Send anonymously</strong> — hide my name
+                      publicly while keeping private UPI verification details visible only to the
+                      couple.
+                    </span>
+                  </label>
+                )}
+
                 <div className="p-3.5 rounded-xl bg-[#F5EFE7] border border-[#E6DDD3] text-xs text-[#5E544E] leading-relaxed">
-                  Your contribution will be saved as <strong>Pending Verification</strong>. After
-                  you pay using your UPI app, enter your UPI Transaction Reference (UTR) so the
-                  couple can verify and confirm your Shagun.
+                  Your contribution starts as{' '}
+                  <strong>{CONTRIBUTION_STATUS_LABELS.AWAITING_PAYMENT_CHECK}</strong> and is added
+                  to the Dream Fund once the couple confirms receipt.
                 </div>
 
                 <div className="flex items-center justify-end gap-3 pt-2">
@@ -563,7 +695,11 @@ export function GuestShagunSection({
                     disabled={creating}
                     className="min-h-[44px] px-5 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium hover:bg-[#3A3330] cursor-pointer disabled:opacity-50"
                   >
-                    {creating ? 'Preparing UPI…' : 'Continue to UPI Payment'}
+                    {creating
+                      ? 'Saving…'
+                      : inlineUtr.trim()
+                        ? 'Submit Shagun'
+                        : 'Continue to UPI Payment'}
                   </button>
                 </div>
               </form>
@@ -572,10 +708,11 @@ export function GuestShagunSection({
             {/* STEP 2: UPI Payment Intent, QR Code, Manual Fallback & UTR Submission */}
             {step === 'pay' && createdSession && (
               <div className="mt-5 space-y-5">
-                {/* Payment Summary */}
                 <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs text-[#7A6E66]">Payable to {createdSession.payment.receivingName}</p>
+                    <p className="text-xs text-[#7A6E66]">
+                      Payable to {createdSession.payment.receivingName}
+                    </p>
                     <p className="text-2xl font-semibold text-[#221E1C] tabular-nums">
                       {formatInrPrice(createdSession.payment.amount)}
                     </p>
@@ -588,7 +725,6 @@ export function GuestShagunSection({
                   </div>
                 </div>
 
-                {/* Option 1: Direct UPI App Intent */}
                 <div className="space-y-2">
                   <a
                     href={createdSession.payment.upiUri}
@@ -599,13 +735,10 @@ export function GuestShagunSection({
                   </a>
                   <p className="text-[11px] text-[#7A6E66] leading-relaxed">
                     Opens installed UPI apps (GPay, PhonePe, Paytm, BHIM) on supported mobile
-                    devices. Some apps restrict deep links for personal UPI IDs—if needed, scan the
-                    QR code or copy the UPI ID below. Opening a UPI app does not automatically
-                    confirm payment.
+                    devices. Opening a UPI app does not automatically confirm payment.
                   </p>
                 </div>
 
-                {/* Option 2: Scannable UPI QR Code */}
                 <div className="p-5 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD3] text-center">
                   <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5E544E] mb-3">
                     <QrCode className="w-4 h-4 text-[#9A784C]" />
@@ -632,7 +765,6 @@ export function GuestShagunSection({
                   )}
                 </div>
 
-                {/* Option 3: Manual UPI Copy Fallback */}
                 <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DDD3] space-y-2.5 text-xs">
                   <p className="font-semibold text-[#221E1C]">Manual UPI Transfer Fallback</p>
                   <div className="flex items-center justify-between gap-2">
@@ -674,7 +806,6 @@ export function GuestShagunSection({
                   </div>
                 </div>
 
-                {/* UTR Verification Submission */}
                 <form
                   onSubmit={handleSubmitUtr}
                   className="pt-4 border-t border-[#ECE3D8] space-y-3"
@@ -682,12 +813,12 @@ export function GuestShagunSection({
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-[#9A784C]" />
                     <h4 className="text-sm font-semibold text-[#221E1C]">
-                      Have you completed your payment?
+                      Completed your payment?
                     </h4>
                   </div>
                   <p className="text-xs text-[#5E544E] leading-relaxed">
-                    Enter your UPI Transaction Reference / UTR number from your payment receipt so
-                    the couple can verify and confirm your contribution.
+                    Enter your UPI Transaction Reference / UTR number from your payment app so the
+                    couple can match your Shagun.
                   </p>
                   <div>
                     <label
@@ -713,46 +844,64 @@ export function GuestShagunSection({
                     disabled={submittingUtr}
                     className="w-full min-h-[46px] px-5 rounded-xl bg-[#2F6B48] text-[#FFFDFA] text-sm font-medium hover:bg-[#245639] transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {submittingUtr ? 'Submitting Reference…' : 'Submit for Couple Verification'}
+                    {submittingUtr ? 'Submitting Reference…' : 'Submit Reference for Payment Check'}
                   </button>
                 </form>
               </div>
             )}
 
-            {/* STEP 3: Submission Confirmation (Remains PENDING) */}
-            {step === 'submitted' && (
+            {/* STEP 3: Submission Confirmation + Guest Receipt Download */}
+            {step === 'submitted' && createdSession && (
               <div className="mt-6 text-center space-y-4">
                 <div className="w-12 h-12 rounded-2xl bg-[#EEF6F0] text-[#2F6B48] flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <h4 className="font-display text-2xl font-semibold text-[#221E1C]">
-                  Shagun Reference Submitted
+                  Shagun Details Shared
                 </h4>
                 <p className="text-sm text-[#5E544E] leading-relaxed">
                   {submissionMessage ||
-                    'Your Shagun submission has been received. The couple will verify your contribution.'}
+                    'Your Shagun details have been shared and are awaiting a quick payment check by the couple.'}
                 </p>
                 <p className="text-xs text-[#7A6E66]">
-                  Current Status: <strong className="text-[#8C6226]">Pending Verification</strong>
+                  Current Status:{' '}
+                  <strong className="text-[#8C6226]">
+                    {CONTRIBUTION_STATUS_LABELS.AWAITING_PAYMENT_CHECK}
+                  </strong>
                 </p>
-                <div className="pt-3 flex flex-col sm:flex-row gap-2.5 justify-center">
+
+                <div className="pt-2 flex flex-col gap-2.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      closeModal();
-                      onGoToContributions();
-                    }}
-                    className="min-h-[44px] px-5 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium cursor-pointer"
+                    disabled={downloadingReceipt}
+                    onClick={() => void handleDownloadReceipt()}
+                    className="min-h-[44px] px-5 rounded-xl border border-[#D8CBBF] bg-[#FAF7F2] text-sm font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
-                    View My Shagun Contributions
+                    <Download className="w-4 h-4 text-[#9A784C]" />
+                    <span>
+                      {downloadingReceipt ? 'Preparing Receipt…' : 'Download Receipt (PDF)'}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    className="min-h-[44px] px-5 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#5E544E] cursor-pointer"
-                  >
-                    Back to Dream Funds
-                  </button>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeModal();
+                        onGoToContributions();
+                      }}
+                      className="flex-1 min-h-[44px] px-5 rounded-xl bg-[#221E1C] text-[#FAF7F2] text-sm font-medium cursor-pointer"
+                    >
+                      View My Contributions
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeModal}
+                      className="min-h-[44px] px-5 rounded-xl border border-[#D8CBBF] text-sm font-medium text-[#5E544E] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

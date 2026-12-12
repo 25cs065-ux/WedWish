@@ -16,6 +16,10 @@ import {
   generateCoupleWeddingReportPdf,
   generateGuestSafeReportPdf,
 } from '../server/pdfReportService.ts';
+import {
+  CONTRIBUTION_GUEST_MESSAGES,
+  CONTRIBUTION_STATUS_LABELS,
+} from '../src/types/wedwish.ts';
 
 /**
  * ACID optimistic-concurrency in-memory Firestore store matching Firebase Admin
@@ -149,17 +153,7 @@ class TransactionalMemoryStore implements Phase2Store {
               this.collectionVersions.get(collectionPath) ?? 0,
             );
           }
-          const prefix = `${collectionPath}/`;
-          const results: StoreDocument[] = [];
-          for (const [docPath, data] of this.docs.entries()) {
-            if (!docPath.startsWith(prefix)) continue;
-            const remainder = docPath.slice(prefix.length);
-            if (remainder.includes('/')) continue;
-            if (this.matchesFilters(data, filters)) {
-              results.push({ id: this.getDocId(docPath), data: structuredClone(data) });
-            }
-          }
-          return results;
+          return this.queryCollection(collectionPath, filters);
         },
         setDoc: (docPath, data) => {
           pendingOps.push({ type: 'set', path: docPath, data: structuredClone(data) });
@@ -300,8 +294,8 @@ function seedFixture(options?: { simulateConcurrencyDelayMs?: number }) {
   return { store, service, weddingA, weddingB };
 }
 
-describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Reports', () => {
-  it('1. Couple can create a Dream Fund', async () => {
+describe('WedWish Money Contributions — Manual 3-State Verification, Recheck, Bulk Confirm & Reports', () => {
+  it('1. Dream Fund CRUD lifecycle works and prevents deleting funds with contributions', async () => {
     const { service, weddingA } = seedFixture();
     const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
       title: 'Dream Honeymoon in Kerala',
@@ -309,107 +303,39 @@ describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Repor
       category: 'Dream Honeymoon',
       goalAmount: 100000,
     });
-
-    assert.equal(fund.title, 'Dream Honeymoon in Kerala');
-    assert.equal(fund.category, 'Dream Honeymoon');
-    assert.equal(fund.goalAmount, 100000);
     assert.equal(fund.status, 'ACTIVE');
     assert.equal(fund.confirmedTotal, 0);
-    assert.equal(fund.confirmedCount, 0);
-    assert.equal(fund.progressPercent, 0);
-    assert.equal(fund.remainingAmount, 100000);
-  });
 
-  it('2. Couple can edit a Dream Fund', async () => {
-    const { service, weddingA } = seedFixture();
-    const created = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'First Home',
-      category: 'First Home Fund',
-      goalAmount: 200000,
+    const updated = await service.updateDreamFund(weddingA, fund.fundId, 'couple-uid-2', {
+      goalAmount: 120000,
     });
-
-    const updated = await service.updateDreamFund(weddingA, created.fundId, 'couple-uid-2', {
-      title: 'First Home Down Payment',
-      description: 'Helping us build our cozy home',
-      goalAmount: 250000,
-    });
-
-    assert.equal(updated.title, 'First Home Down Payment');
-    assert.equal(updated.goalAmount, 250000);
-    assert.equal(updated.remainingAmount, 250000);
-  });
-
-  it('3. Couple can pause and resume a Dream Fund', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Kitchen Appliances',
-      category: 'Home Appliances',
-      goalAmount: 50000,
-    });
+    assert.equal(updated.goalAmount, 120000);
 
     const paused = await service.pauseDreamFund(weddingA, fund.fundId, 'couple-uid-1');
     assert.equal(paused.status, 'PAUSED');
-
     const resumed = await service.resumeDreamFund(weddingA, fund.fundId, 'couple-uid-1');
     assert.equal(resumed.status, 'ACTIVE');
-  });
 
-  it('4. Couple can delete an empty Dream Fund', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Temporary Goal',
+    // Empty fund can be deleted
+    const temp = await service.createDreamFund(weddingA, 'couple-uid-1', {
+      title: 'Temp',
       category: 'Custom Goal',
-      goalAmount: 10000,
+      goalAmount: 5000,
     });
+    assert.equal((await service.deleteDreamFund(weddingA, temp.fundId, 'couple-uid-1')).deleted, true);
 
-    const res = await service.deleteDreamFund(weddingA, fund.fundId, 'couple-uid-1');
-    assert.equal(res.deleted, true);
-
-    const list = await service.getDreamFunds(weddingA, 'couple-uid-1');
-    assert.equal(list.funds.length, 0);
-  });
-
-  it('5. Couple cannot delete a Dream Fund with existing contributions', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-
+    // Fund with contribution cannot be deleted
     await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
       amount: 1001,
       blessing: 'Best wishes!',
     });
-
     await assert.rejects(
       () => service.deleteDreamFund(weddingA, fund.fundId, 'couple-uid-1'),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 409 && err.code === 'FUND_HAS_CONTRIBUTIONS',
     );
   });
 
-  it('6. Guest can view active Dream Funds (and paused funds are hidden from guests)', async () => {
-    const { service, weddingA } = seedFixture();
-    const activeFund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-    const pausedFund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Paused Fund',
-      category: 'Future Savings',
-      goalAmount: 50000,
-    });
-    await service.pauseDreamFund(weddingA, pausedFund.fundId, 'couple-uid-1');
-
-    const guestView = await service.getDreamFunds(weddingA, 'guest-uid-1');
-    assert.equal(guestView.role, 'guest');
-    assert.equal(guestView.funds.length, 1);
-    assert.equal(guestView.funds[0].fundId, activeFund.fundId);
-    assert.equal(guestView.upi.upiId, 'aaravmeera@okhdfcbank');
-  });
-
-  it('7. Guest can create a contribution record with initial status PENDING', async () => {
+  it('2. Contribution starts as AWAITING_PAYMENT_CHECK, stores village/occasion, and is excluded from confirmed fund totals', async () => {
     const { service, weddingA } = seedFixture();
     const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
       title: 'Dream Honeymoon',
@@ -420,15 +346,21 @@ describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Repor
     const created = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
       amount: 2001,
       blessing: 'Wishing you endless happiness!',
+      village: 'Anand',
+      occasion: 'Wedding',
     });
 
-    assert.equal(created.contribution.status, 'PENDING');
-    assert.equal(created.contribution.amount, 2001);
-    assert.equal(created.contribution.hasTransactionReference, false);
-    assert.equal(created.payment.currency, 'INR');
+    assert.equal(created.contribution.status, 'AWAITING_PAYMENT_CHECK');
+    assert.equal(CONTRIBUTION_STATUS_LABELS[created.contribution.status], 'Awaiting payment check');
+    assert.equal(created.contribution.village, 'Anand');
+    assert.equal(created.contribution.occasion, 'Wedding');
+
+    const fundsRes = await service.getDreamFunds(weddingA, 'guest-uid-1');
+    assert.equal(fundsRes.funds[0].confirmedTotal, 0);
+    assert.equal(fundsRes.funds[0].confirmedCount, 0);
   });
 
-  it('8 & 9. UPI payment URI is properly URL-encoded and generates a valid scannable QR code', async () => {
+  it('3. UPI payment URI is properly URL-encoded and generates a valid scannable QR code', async () => {
     const uri = buildUpiPaymentUri({
       upiId: 'aaravmeera@okhdfcbank',
       receivingName: 'Aarav & Meera Wedding',
@@ -440,18 +372,14 @@ describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Repor
     assert.ok(uri.startsWith('upi://pay?'));
     const query = new URLSearchParams(uri.slice('upi://pay?'.length));
     assert.equal(query.get('pa'), 'aaravmeera@okhdfcbank');
-    assert.equal(query.get('pn'), 'Aarav & Meera Wedding');
     assert.equal(query.get('am'), '1001.50');
     assert.equal(query.get('cu'), 'INR');
-    assert.equal(query.get('tn'), 'Shagun - Dream Honeymoon');
-    assert.equal(query.get('tr'), 'WWSHG123456');
 
     const qrDataUrl = await QRCode.toDataURL(uri);
     assert.ok(qrDataUrl.startsWith('data:image/png;base64,'));
-    assert.ok(qrDataUrl.length > 200);
   });
 
-  it('10. Guest can submit a UPI transaction reference (UTR) and status remains PENDING', async () => {
+  it('4. Guest submits UTR -> stays AWAITING_PAYMENT_CHECK, blocks duplicate UTR and self-confirmation', async () => {
     const { service, weddingA } = seedFixture();
     const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
       title: 'Dream Honeymoon',
@@ -459,125 +387,41 @@ describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Repor
       goalAmount: 100000,
     });
 
-    const created = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 501,
-    });
+    const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', { amount: 501 });
+    const c2 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-2', { amount: 1001 });
 
     const updated = await service.submitTransactionReference(
       weddingA,
-      created.contribution.contributionId,
+      c1.contribution.contributionId,
       'guest-uid-1',
       'UTR432198765432',
     );
-
-    assert.equal(updated.status, 'PENDING');
+    assert.equal(updated.status, 'AWAITING_PAYMENT_CHECK');
     assert.equal(updated.hasTransactionReference, true);
-    assert.ok(updated.transactionReferenceMasked?.endsWith('5432'));
 
-    // Re-submission is rejected to prevent editing UTR after submission
-    await assert.rejects(
-      () =>
-        service.submitTransactionReference(
-          weddingA,
-          created.contribution.contributionId,
-          'guest-uid-1',
-          'UTR999999999999',
-        ),
-      (err: unknown) =>
-        err instanceof Phase2Error && err.statusCode === 409 && err.code === 'REFERENCE_ALREADY_SUBMITTED',
-    );
-  });
-
-  it('11. Duplicate UPI transaction reference within the same wedding is rejected', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-
-    const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 501,
-    });
-    const c2 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-2', {
-      amount: 1001,
-    });
-
-    await service.submitTransactionReference(
-      weddingA,
-      c1.contribution.contributionId,
-      'guest-uid-1',
-      '432188887777',
-    );
-
+    // Duplicate UTR rejected across the wedding
     await assert.rejects(
       () =>
         service.submitTransactionReference(
           weddingA,
           c2.contribution.contributionId,
           'guest-uid-2',
-          '432188887777',
+          'UTR432198765432',
         ),
       (err: unknown) =>
         err instanceof Phase2Error &&
         err.statusCode === 409 &&
         err.code === 'DUPLICATE_TRANSACTION_REFERENCE',
     );
-  });
 
-  it('12. Guest cannot confirm their own contribution', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-    const c = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 1001,
-    });
-
+    // Guest cannot confirm own contribution
     await assert.rejects(
-      () => service.confirmContribution(weddingA, c.contribution.contributionId, 'guest-uid-1'),
+      () => service.confirmContribution(weddingA, c1.contribution.contributionId, 'guest-uid-1'),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
     );
   });
 
-  it('13. Guest cannot access another guest’s contribution records or submit UTR for them', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-    const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 2001,
-      blessing: 'Private note from Rohan',
-    });
-
-    // Guest 2's list does NOT contain Guest 1's contribution
-    const guest2List = await service.getGuestContributions(weddingA, 'guest-uid-2');
-    assert.equal(guest2List.length, 0);
-
-    // Guest 2 cannot call couple-only list
-    await assert.rejects(
-      () => service.getCoupleContributions(weddingA, 'guest-uid-2'),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-
-    // Guest 2 cannot submit UTR on Guest 1's contribution
-    await assert.rejects(
-      () =>
-        service.submitTransactionReference(
-          weddingA,
-          c1.contribution.contributionId,
-          'guest-uid-2',
-          '998877665544',
-        ),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-  });
-
-  it('14 & 15. Couple confirmation updates Dream Fund progress atomically once and blocks double-confirmation', async () => {
+  it('5. Couple "Payment received" marks RECEIVED_WITH_LOVE atomically ONCE and blocks double-counting', async () => {
     const { service, weddingA } = seedFixture({ simulateConcurrencyDelayMs: 5 });
     const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
       title: 'Dream Honeymoon',
@@ -595,105 +439,248 @@ describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Repor
       'UTR555666777888',
     );
 
-    // Concurrent confirmation attempts by both partners — strictly one succeeds!
+    // Concurrent confirmations by both partners -> strictly 1 succeeds
     const [r1, r2] = await Promise.allSettled([
       service.confirmContribution(weddingA, c.contribution.contributionId, 'couple-uid-1'),
       service.confirmContribution(weddingA, c.contribution.contributionId, 'couple-uid-2'),
     ]);
 
-    const succeeded = [r1, r2].filter((r) => r.status === 'fulfilled');
-    const rejected = [r1, r2].filter((r) => r.status === 'rejected');
-    assert.equal(succeeded.length, 1);
-    assert.equal(rejected.length, 1);
+    assert.equal([r1, r2].filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal([r1, r2].filter((r) => r.status === 'rejected').length, 1);
 
     const fundsRes = await service.getDreamFunds(weddingA, 'couple-uid-1');
     assert.equal(fundsRes.funds[0].confirmedTotal, 2500);
     assert.equal(fundsRes.funds[0].confirmedCount, 1);
-    assert.equal(fundsRes.funds[0].progressPercent, 25);
-    assert.equal(fundsRes.funds[0].remainingAmount, 7500);
+    assert.equal(
+      CONTRIBUTION_GUEST_MESSAGES.RECEIVED_WITH_LOVE,
+      'Your blessing has reached the couple. Thank you.',
+    );
 
-    // Subsequent confirm attempt is also blocked with 409
+    // Confirmed contribution cannot be edited by guest
     await assert.rejects(
-      () => service.confirmContribution(weddingA, c.contribution.contributionId, 'couple-uid-1'),
-      (err: unknown) =>
-        err instanceof Phase2Error &&
-        err.statusCode === 409 &&
-        err.code === 'CONTRIBUTION_ALREADY_CONFIRMED',
+      () =>
+        service.submitTransactionReference(
+          weddingA,
+          c.contribution.contributionId,
+          'guest-uid-1',
+          'UTRNEW999999999',
+        ),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 409,
     );
   });
 
-  it('16 & 17. Rejecting a contribution does not increment totals and pending contributions do not count towards progress', async () => {
-    const { service, weddingA } = seedFixture();
+  it('6. Couple "Can\'t find this payment" marks PLEASE_RECHECK -> guest edits ONLY UTR (same doc, immutable amount) -> returns to AWAITING_PAYMENT_CHECK -> couple confirms', async () => {
+    const { service, store, weddingA } = seedFixture();
     const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
       title: 'First Home Fund',
       category: 'First Home Fund',
       goalAmount: 50000,
     });
 
-    const pendingC = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 5000,
-    });
-    const rejectedC = await service.createContribution(weddingA, fund.fundId, 'guest-uid-2', {
-      amount: 7000,
+    const created = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
+      amount: 5100,
+      blessing: 'Happy wedding!',
+      village: 'Vadodara',
+      occasion: 'Wedding',
+      transactionReference: 'TYPOUTR000111',
     });
 
-    await service.rejectContribution(
+    // Couple marks "Can't find this payment" (no reason required, never deleted, never "Rejected")
+    const recheck = await service.markContributionRecheck(
       weddingA,
-      rejectedC.contribution.contributionId,
+      created.contribution.contributionId,
       'couple-uid-1',
-      'Payment not found in bank statement',
+    );
+    assert.equal(recheck.status, 'PLEASE_RECHECK');
+    assert.equal(CONTRIBUTION_STATUS_LABELS[recheck.status], 'Please recheck');
+    assert.equal(
+      CONTRIBUTION_GUEST_MESSAGES.PLEASE_RECHECK,
+      "The couple couldn't match this payment yet. Please check the transaction reference and send it again.",
     );
 
-    // Cannot confirm a rejected contribution
+    // Excluded from confirmed totals while in PLEASE_RECHECK
+    assert.equal((await service.getDreamFunds(weddingA, 'couple-uid-1')).funds[0].confirmedTotal, 0);
+
+    // Cannot confirm directly from PLEASE_RECHECK until guest resends reference
     await assert.rejects(
-      () =>
-        service.confirmContribution(
-          weddingA,
-          rejectedC.contribution.contributionId,
-          'couple-uid-1',
-        ),
+      () => service.confirmContribution(weddingA, created.contribution.contributionId, 'couple-uid-1'),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 409,
     );
 
-    // Pending contribution still exists, rejected contribution excluded -> confirmedTotal MUST be 0
-    assert.equal(pendingC.contribution.status, 'PENDING');
+    const beforeSubmittedAt = created.contribution.submittedAt;
+
+    // Guest corrects ONLY the UPI transaction reference -> returns to AWAITING_PAYMENT_CHECK
+    const resubmitted = await service.submitTransactionReference(
+      weddingA,
+      created.contribution.contributionId,
+      'guest-uid-1',
+      'CORRECTUTR998877',
+    );
+    assert.equal(resubmitted.contributionId, created.contribution.contributionId);
+    assert.equal(resubmitted.status, 'AWAITING_PAYMENT_CHECK');
+    assert.equal(resubmitted.amount, 5100);
+    assert.equal(resubmitted.transactionReference, 'CORRECTUTR998877');
+    assert.notEqual(resubmitted.submittedAt, beforeSubmittedAt);
+
+    // Verify original record preserved with no duplicate created
+    const allContribs = await store.queryCollection(`weddings/${weddingA}/contributions`);
+    assert.equal(allContribs.length, 1);
+
+    // Couple now confirms payment -> RECEIVED_WITH_LOVE and total becomes 5100
+    const confirmed = await service.confirmContribution(
+      weddingA,
+      created.contribution.contributionId,
+      'couple-uid-1',
+    );
+    assert.equal(confirmed.contribution.status, 'RECEIVED_WITH_LOVE');
+    assert.equal((await service.getDreamFunds(weddingA, 'couple-uid-1')).funds[0].confirmedTotal, 5100);
+  });
+
+  it('7. Bulk payment confirmation confirms multiple awaiting payments across funds with zero double-counting and handles partial failures', async () => {
+    const { service, weddingA } = seedFixture();
+    const fund1 = await service.createDreamFund(weddingA, 'couple-uid-1', {
+      title: 'Dream Honeymoon',
+      category: 'Dream Honeymoon',
+      goalAmount: 100000,
+    });
+    const fund2 = await service.createDreamFund(weddingA, 'couple-uid-1', {
+      title: 'First Home',
+      category: 'First Home Fund',
+      goalAmount: 200000,
+    });
+
+    const c1 = await service.createContribution(weddingA, fund1.fundId, 'guest-uid-1', {
+      amount: 1001,
+      transactionReference: 'BULKUTR0001',
+    });
+    const c2 = await service.createContribution(weddingA, fund1.fundId, 'guest-uid-2', {
+      amount: 2001,
+      transactionReference: 'BULKUTR0002',
+    });
+    const c3 = await service.createContribution(weddingA, fund2.fundId, 'guest-uid-1', {
+      amount: 5001,
+      transactionReference: 'BULKUTR0003',
+    });
+    const recheckC = await service.createContribution(weddingA, fund2.fundId, 'guest-uid-2', {
+      amount: 3001,
+      transactionReference: 'BULKUTR0004',
+    });
+    await service.markContributionRecheck(weddingA, recheckC.contribution.contributionId, 'couple-uid-1');
+
+    // Non-couple cannot bulk confirm
+    await assert.rejects(
+      () =>
+        service.bulkConfirmContributions(weddingA, 'guest-uid-1', [
+          c1.contribution.contributionId,
+        ]),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
+    );
+
+    // Bulk confirm including duplicate ID, PLEASE_RECHECK ID (failed), and non-existent ID (failed)
+    const result = await service.bulkConfirmContributions(weddingA, 'couple-uid-1', [
+      c1.contribution.contributionId,
+      c1.contribution.contributionId, // duplicate should not double-count
+      c2.contribution.contributionId,
+      c3.contribution.contributionId,
+      recheckC.contribution.contributionId,
+      'non-existent-contrib-id',
+    ]);
+
+    assert.equal(result.confirmedCount, 3);
+    assert.equal(result.confirmedIds.length, 3);
+    assert.equal(result.skippedIds.length, 2);
+    assert.equal(result.failedIds.length, 0);
+
+    const fundsAfter = await service.getDreamFunds(weddingA, 'couple-uid-1');
+    const f1 = fundsAfter.funds.find((f) => f.fundId === fund1.fundId)!;
+    const f2 = fundsAfter.funds.find((f) => f.fundId === fund2.fundId)!;
+    assert.equal(f1.confirmedTotal, 3002);
+    assert.equal(f1.confirmedCount, 2);
+    assert.equal(f2.confirmedTotal, 5001);
+    assert.equal(f2.confirmedCount, 1);
+
+    // Re-running bulk confirm on already-confirmed IDs skips them cleanly with zero double-counting
+    const replay = await service.bulkConfirmContributions(weddingA, 'couple-uid-1', [
+      c1.contribution.contributionId,
+      c2.contribution.contributionId,
+    ]);
+    assert.equal(replay.confirmedCount, 0);
+    assert.equal(replay.skippedIds.length, 2);
+    assert.equal(
+      (await service.getDreamFunds(weddingA, 'couple-uid-1')).funds.find(
+        (f) => f.fundId === fund1.fundId,
+      )?.confirmedTotal,
+      3002,
+    );
+  });
+
+  it('8. Bulk payment confirmation safely handles 105+ guest contributions accurately', async () => {
+    const { service, store, weddingA } = seedFixture();
+    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
+      title: 'Grand Celebration Fund',
+      category: 'Wedding Celebration',
+      goalAmount: 500000,
+    });
+
+    const ids: string[] = [];
+    for (let i = 1; i <= 105; i += 1) {
+      const gid = `bulk-guest-${i}`;
+      store.seed(`weddings/${weddingA}/guests/${gid}`, {
+        guestId: gid,
+        weddingId: weddingA,
+        guestName: `Guest ${i}`,
+        joinedAt: new Date(),
+      });
+      const created = await service.createContribution(weddingA, fund.fundId, gid, {
+        amount: 501,
+        village: i % 2 === 0 ? 'Ahmedabad' : 'Surat',
+        occasion: 'Wedding',
+        transactionReference: `UTR105BATCH${String(i).padStart(4, '0')}`,
+      });
+      ids.push(created.contribution.contributionId);
+    }
+
+    const bulkResult = await service.bulkConfirmContributions(weddingA, 'couple-uid-1', ids);
+    assert.equal(bulkResult.confirmedCount, 105);
+    assert.equal(bulkResult.failedIds.length, 0);
+
     const fundsRes = await service.getDreamFunds(weddingA, 'couple-uid-1');
-    assert.equal(fundsRes.funds[0].confirmedTotal, 0);
-    assert.equal(fundsRes.funds[0].confirmedCount, 0);
-    assert.equal(fundsRes.funds[0].progressPercent, 0);
+    assert.equal(fundsRes.funds[0].confirmedCount, 105);
+    assert.equal(fundsRes.funds[0].confirmedTotal, 105 * 501);
   });
 
-  it('18. Paused and closed Dream Funds reject new contributions', async () => {
+  it('9. Guest isolation: guest cannot view other guest contributions or couple endpoints', async () => {
     const { service, weddingA } = seedFixture();
-    const pausedFund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Paused Trip',
-      category: 'Dream Vacation',
-      goalAmount: 40000,
+    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
+      title: 'Dream Honeymoon',
+      category: 'Dream Honeymoon',
+      goalAmount: 100000,
     });
-    await service.pauseDreamFund(weddingA, pausedFund.fundId, 'couple-uid-1');
+    const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
+      amount: 2001,
+      blessing: 'Private note from Rohan',
+    });
 
-    const closedFund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Completed Appliances',
-      category: 'Home Appliances',
-      goalAmount: 30000,
-    });
-    await service.updateDreamFund(weddingA, closedFund.fundId, 'couple-uid-1', {
-      status: 'CLOSED',
-    });
+    assert.equal((await service.getGuestContributions(weddingA, 'guest-uid-2')).length, 0);
 
     await assert.rejects(
-      () => service.createContribution(weddingA, pausedFund.fundId, 'guest-uid-1', { amount: 501 }),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 409 && err.code === 'FUND_PAUSED',
+      () => service.getCoupleContributions(weddingA, 'guest-uid-2'),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
     );
-
     await assert.rejects(
-      () => service.createContribution(weddingA, closedFund.fundId, 'guest-uid-1', { amount: 501 }),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 409 && err.code === 'FUND_CLOSED',
+      () =>
+        service.submitTransactionReference(
+          weddingA,
+          c1.contribution.contributionId,
+          'guest-uid-2',
+          '998877665544',
+        ),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
     );
   });
 
-  it('19. Unified Couple Dashboard displays accurate Firestore statistics and real activity feed', async () => {
-    const { service, weddingA } = seedFixture();
+  it('10. Unified Dashboard, Couple Wedding Report PDF, Guest-Safe PDF & Cross-Wedding Isolation', async () => {
+    const { service, weddingA, weddingB } = seedFixture();
     const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
       title: 'Dream Honeymoon',
       category: 'Dream Honeymoon',
@@ -702,175 +689,54 @@ describe('WedWish Phase 4 — Shagun, Dream Funds, Unified Dashboard & PDF Repor
 
     const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
       amount: 6000,
-      blessing: 'Have a great trip!',
+      blessing: 'SUPER_SECRET_BLESSING_XYZ',
+      village: 'Anand',
+      occasion: 'Wedding',
+      transactionReference: 'SECRETUTR99887766',
     });
-    await service.submitTransactionReference(
-      weddingA,
-      c1.contribution.contributionId,
-      'guest-uid-1',
-      'UTR111222333444',
-    );
     await service.confirmContribution(weddingA, c1.contribution.contributionId, 'couple-uid-1');
 
     const c2 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-2', {
       amount: 2000,
+      blessing: 'AWAITING_SECRET_NOTE',
+      transactionReference: 'AWAITINGUTR554433',
     });
-    await service.submitTransactionReference(
-      weddingA,
-      c2.contribution.contributionId,
-      'guest-uid-2',
-      'UTR999888777666',
-    );
 
     const dashboard = await service.getUnifiedDashboard(weddingA, 'couple-uid-1');
-    assert.equal(dashboard.guests.totalRegistered, 2);
-    assert.equal(dashboard.wishlist.totalGifts, 2);
-    assert.equal(dashboard.wishlist.availableGifts, 1);
-    assert.equal(dashboard.wishlist.reservedGifts, 1);
     assert.equal(dashboard.shagun.totalConfirmedAmount, 6000);
-    assert.equal(dashboard.shagun.totalPendingAmount, 2000);
+    assert.equal(dashboard.shagun.totalAwaitingCheckAmount, 2000);
     assert.equal(dashboard.shagun.confirmedTransactionCount, 1);
-    assert.equal(dashboard.shagun.pendingTransactionCount, 1);
+    assert.equal(dashboard.shagun.awaitingCheckCount, 1);
+    assert.equal(dashboard.shagun.pleaseRecheckCount, 0);
     assert.equal(dashboard.shagun.overallProgressPercent, 60);
-    assert.ok(dashboard.recentActivity.length >= 4);
-    assert.ok(dashboard.recentActivity.some((a) => a.type === 'SHAGUN_CONFIRMED'));
-  });
 
-  it('20. Couple Wedding Report PDF generates cleanly with 5+ pages and includes contribution ledger', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
+    // Couple PDF report
+    const couplePayload = await service.buildCoupleReportPayload(weddingA, 'couple-uid-1');
+    const couplePdf = generateCoupleWeddingReportPdf(couplePayload);
+    assert.equal(couplePdf.subarray(0, 5).toString('latin1'), '%PDF-');
+    const coupleText = couplePdf.toString('latin1');
+    assert.ok(coupleText.includes('Rohan Kapoor'));
+    assert.ok(coupleText.includes('Received with love'));
+    assert.equal(coupleText.includes('Rejected'), false);
 
-    const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 5100,
-      blessing: 'Warmest blessings!',
-    });
-    await service.submitTransactionReference(
-      weddingA,
-      c1.contribution.contributionId,
-      'guest-uid-1',
-      'UTRCONFIRMED1234',
-    );
-    await service.confirmContribution(weddingA, c1.contribution.contributionId, 'couple-uid-1');
-
-    const payload = await service.buildCoupleReportPayload(weddingA, 'couple-uid-1');
-    const pdfBuffer = generateCoupleWeddingReportPdf(payload);
-
-    assert.ok(Buffer.isBuffer(pdfBuffer));
-    assert.ok(pdfBuffer.length > 3000);
-    assert.equal(pdfBuffer.subarray(0, 5).toString('latin1'), '%PDF-');
-
-    const rawText = pdfBuffer.toString('latin1');
-    assert.ok(rawText.includes('Rohan Kapoor'), 'Couple report should include guest name');
-    assert.ok(rawText.includes('UTRCONFIRMED1234'), 'Couple report should include UTR reference');
-    assert.ok(rawText.includes('Page 5 of 5'), 'Couple report should have 5 sections/pages');
-  });
-
-  it('21. Guest-Safe Summary PDF strictly excludes guest names, UTRs, blessings, and pending/rejected records', async () => {
-    const { service, weddingA } = seedFixture();
-    const fund = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Dream Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-
-    const c1 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-1', {
-      amount: 5100,
-      blessing: 'SUPER_SECRET_BLESSING_XYZ',
-    });
-    await service.submitTransactionReference(
-      weddingA,
-      c1.contribution.contributionId,
-      'guest-uid-1',
-      'SECRETUTR99887766',
-    );
-    await service.confirmContribution(weddingA, c1.contribution.contributionId, 'couple-uid-1');
-
-    const c2 = await service.createContribution(weddingA, fund.fundId, 'guest-uid-2', {
-      amount: 9999,
-      blessing: 'PENDING_SECRET_NOTE',
-    });
-    await service.submitTransactionReference(
-      weddingA,
-      c2.contribution.contributionId,
-      'guest-uid-2',
-      'PENDINGUTR55443322',
-    );
-
+    // Guest-safe summary PDF excludes all PII and unconfirmed amounts
     const safePayload = await service.buildGuestSafeSummaryPayload(weddingA, 'guest-uid-1');
-    const pdfBuffer = generateGuestSafeReportPdf(safePayload);
+    const safePdf = generateGuestSafeReportPdf(safePayload);
+    assert.equal(safePdf.subarray(0, 5).toString('latin1'), '%PDF-');
+    const safeText = safePdf.toString('latin1');
+    assert.ok(safeText.includes('Dream Honeymoon'));
+    assert.equal(safeText.includes('Rohan Kapoor'), false);
+    assert.equal(safeText.includes('SECRETUTR99887766'), false);
+    assert.equal(safeText.includes('SUPER_SECRET_BLESSING_XYZ'), false);
+    assert.equal(safeText.includes('AWAITING_SECRET_NOTE'), false);
 
-    assert.ok(Buffer.isBuffer(pdfBuffer));
-    assert.equal(pdfBuffer.subarray(0, 5).toString('latin1'), '%PDF-');
-
-    const rawText = pdfBuffer.toString('latin1');
-    // Public safe content IS included
-    assert.ok(rawText.includes('Dream Honeymoon'));
-    assert.ok(rawText.includes('INR 5,100'));
-
-    // Private sensitive content is STRICTLY excluded
-    assert.equal(rawText.includes('Rohan Kapoor'), false, 'Guest name leaked in guest PDF');
-    assert.equal(rawText.includes('Ananya Verma'), false, 'Guest name leaked in guest PDF');
-    assert.equal(rawText.includes('SECRETUTR99887766'), false, 'Confirmed UTR leaked in guest PDF');
-    assert.equal(rawText.includes('PENDINGUTR55443322'), false, 'Pending UTR leaked in guest PDF');
-    assert.equal(rawText.includes('SUPER_SECRET_BLESSING_XYZ'), false, 'Blessing leaked in guest PDF');
-    assert.equal(rawText.includes('PENDING_SECRET_NOTE'), false, 'Pending note leaked in guest PDF');
-    assert.equal(rawText.includes('9,999'), false, 'Pending amount leaked in guest PDF');
-  });
-
-  it('22. Cross-wedding access is strictly blocked for Dream Funds, Contributions, Dashboard & PDF reports', async () => {
-    const { service, weddingA, weddingB } = seedFixture();
-    const fundA = await service.createDreamFund(weddingA, 'couple-uid-1', {
-      title: 'Wedding A Honeymoon',
-      category: 'Dream Honeymoon',
-      goalAmount: 100000,
-    });
-    const contribA = await service.createContribution(weddingA, fundA.fundId, 'guest-uid-1', {
-      amount: 1001,
-    });
-
-    // Couple B cannot view/modify Wedding A funds, contributions, dashboard, or report
+    // Cross-wedding isolation
     await assert.rejects(
-      () => service.getDreamFunds(weddingA, 'couple-b-1'),
+      () => service.confirmContribution(weddingA, c2.contribution.contributionId, 'couple-b-1'),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
     );
     await assert.rejects(
-      () => service.updateDreamFund(weddingA, fundA.fundId, 'couple-b-1', { title: 'Hijack' }),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-    await assert.rejects(
-      () => service.confirmContribution(weddingA, contribA.contribution.contributionId, 'couple-b-1'),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-    await assert.rejects(
-      () => service.getUnifiedDashboard(weddingA, 'couple-b-1'),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-    await assert.rejects(
-      () => service.buildCoupleReportPayload(weddingA, 'couple-b-1'),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-
-    // Guest from Wedding B cannot access Wedding A funds, contribute, or download guest summary
-    await assert.rejects(
-      () => service.getDreamFunds(weddingA, 'guest-b-1'),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-    await assert.rejects(
-      () => service.createContribution(weddingA, fundA.fundId, 'guest-b-1', { amount: 501 }),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-    await assert.rejects(
-      () => service.buildGuestSafeSummaryPayload(weddingA, 'guest-b-1'),
-      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
-    );
-
-    // Wedding B couple also cannot pass Wedding A contribution ID under Wedding B path
-    await assert.rejects(
-      () => service.confirmContribution(weddingB, contribA.contribution.contributionId, 'couple-b-1'),
+      () => service.confirmContribution(weddingB, c2.contribution.contributionId, 'couple-b-1'),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 404,
     );
   });

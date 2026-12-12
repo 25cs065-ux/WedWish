@@ -54,3 +54,9 @@ export function buildPartnerInviteUrl(baseUrl: string, token: string): string {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   return `${cleanBase}/invite/${encodeURIComponent(token)}`;
 }
+
+export function buildGroupGiftInviteUrl(baseUrl: string, token: string): string {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  return `${cleanBase}/group-gift/${encodeURIComponent(token)}`;
+}
+

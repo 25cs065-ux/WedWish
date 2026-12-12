@@ -60,11 +60,11 @@ const STATUS_LABELS: Record<GiftStatus, { label: string; className: string }> = 
     className: 'bg-[#EEF6F0] text-[#2F6B48] border-[#CFE5D6]',
   },
   RESERVED: {
-    label: 'Reserved',
+    label: 'Planned with love',
     className: 'bg-[#F8EFE2] text-[#8A6332] border-[#E8D5B7]',
   },
   COMPLETED: {
-    label: 'Completed',
+    label: 'Received',
     className: 'bg-[#F2F0EE] text-[#4E4641] border-[#DDD6CF]',
   },
   UNAVAILABLE: {
@@ -111,6 +111,9 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
   };
 
   const openEditModal = (gift: WishlistGift) => {
+    if (gift.status === 'RESERVED' || gift.status === 'COMPLETED') {
+      return;
+    }
     setEditingGift(gift);
     setForm({
       title: gift.title,
@@ -196,7 +199,7 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
       await updateCoupleGift(weddingId, gift.giftId, { status: nextStatus });
       showNotice(
         nextStatus === 'COMPLETED'
-          ? `Marked "${gift.title}" as received.`
+          ? `Marked "${gift.title}" as Received.`
           : `Updated "${gift.title}" status to ${STATUS_LABELS[nextStatus].label}.`,
       );
       await onRefresh();
@@ -208,7 +211,7 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
   };
 
   const handleVisibilityToggle = async (gift: WishlistGift) => {
-    if (busyGiftId) return;
+    if (busyGiftId || gift.status === 'RESERVED' || gift.status === 'COMPLETED') return;
     setBusyGiftId(gift.giftId);
     setActionError(null);
     const nextVisibility: GiftVisibility = gift.visibility === 'PUBLIC' ? 'HIDDEN' : 'PUBLIC';
@@ -252,8 +255,8 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
             My Wedding Wishlist
           </h2>
           <p className="mt-1 text-sm text-[#5E544E]">
-            Curate gifts for your new home. Guests can reserve available items without duplicating
-            presents.
+            Curate gifts for your new home. Guests reserve available gifts immediately as
+            &ldquo;Planned with love&rdquo;—no approval needed.
           </p>
         </div>
 
@@ -309,8 +312,8 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
           >
             <option value="ALL">All Statuses</option>
             <option value="AVAILABLE">Available</option>
-            <option value="RESERVED">Reserved</option>
-            <option value="COMPLETED">Completed</option>
+            <option value="RESERVED">Planned with love</option>
+            <option value="COMPLETED">Received</option>
             <option value="UNAVAILABLE">Unavailable</option>
           </select>
         </div>
@@ -350,6 +353,7 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
             const statusMeta = STATUS_LABELS[gift.status] || STATUS_LABELS.AVAILABLE;
             const isReserved = gift.status === 'RESERVED';
             const isCompleted = gift.status === 'COMPLETED';
+            const isLocked = isReserved || isCompleted;
             const isBusy = busyGiftId === gift.giftId;
             const safeImage = gift.imageUrl && isSafeHttpUrl(gift.imageUrl) ? gift.imageUrl : '';
             const safeProductUrl =
@@ -434,14 +438,19 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
                   <button
                     type="button"
                     onClick={() => openEditModal(gift)}
-                    disabled={isBusy}
-                    className="min-h-[36px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    disabled={isBusy || isLocked}
+                    title={
+                      isLocked
+                        ? 'Gifts planned or received by a guest cannot be edited'
+                        : 'Edit wishlist gift'
+                    }
+                    className="min-h-[36px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#221E1C] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                     <span>Edit</span>
                   </button>
 
-                  {!isCompleted && (
+                  {isReserved && (
                     <button
                       type="button"
                       onClick={() => void handleStatusUpdate(gift, 'COMPLETED')}
@@ -453,53 +462,55 @@ export function WishlistTab({ weddingId, gifts, loading, onRefresh }: WishlistTa
                     </button>
                   )}
 
-                  {!isReserved && !isCompleted && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleStatusUpdate(
-                          gift,
-                          gift.status === 'UNAVAILABLE' ? 'AVAILABLE' : 'UNAVAILABLE',
-                        )
-                      }
-                      disabled={isBusy}
-                      className="min-h-[36px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#5E544E] hover:bg-[#F2EAE0] cursor-pointer disabled:opacity-50"
-                    >
-                      {gift.status === 'UNAVAILABLE' ? 'Mark Available' : 'Mark Unavailable'}
-                    </button>
+                  {!isLocked && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleStatusUpdate(
+                            gift,
+                            gift.status === 'UNAVAILABLE' ? 'AVAILABLE' : 'UNAVAILABLE',
+                          )
+                        }
+                        disabled={isBusy}
+                        className="min-h-[36px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#5E544E] hover:bg-[#F2EAE0] cursor-pointer disabled:opacity-50"
+                      >
+                        {gift.status === 'UNAVAILABLE' ? 'Mark Available' : 'Mark Unavailable'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleVisibilityToggle(gift)}
+                        disabled={isBusy}
+                        title={
+                          gift.visibility === 'PUBLIC'
+                            ? 'Hide this gift from guests'
+                            : 'Make this gift visible to guests'
+                        }
+                        className="min-h-[36px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#5E544E] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {gift.visibility === 'PUBLIC' ? (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Hide</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Show</span>
+                          </>
+                        )}
+                      </button>
+                    </>
                   )}
 
                   <button
                     type="button"
-                    onClick={() => void handleVisibilityToggle(gift)}
-                    disabled={isBusy}
-                    title={
-                      gift.visibility === 'PUBLIC'
-                        ? 'Hide this gift from guests'
-                        : 'Make this gift visible to guests'
-                    }
-                    className="min-h-[36px] px-3 rounded-lg border border-[#D8CBBF] bg-[#FFFDFA] text-xs font-medium text-[#5E544E] hover:bg-[#F2EAE0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    {gift.visibility === 'PUBLIC' ? (
-                      <>
-                        <EyeOff className="w-3.5 h-3.5" />
-                        <span>Hide</span>
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Show</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => setDeleteCandidate(gift)}
-                    disabled={isBusy || isReserved}
+                    disabled={isBusy || isLocked}
                     title={
-                      isReserved
-                        ? 'Reserved gifts cannot be deleted while an active reservation exists'
+                      isLocked
+                        ? 'Gifts planned or received by a guest cannot be deleted'
                         : 'Delete gift'
                     }
                     className="min-h-[36px] px-3 rounded-lg border border-[#EBCACA] bg-[#FDF2F2] text-xs font-medium text-[#8F2D2D] hover:bg-[#F8E3E3] inline-flex items-center gap-1.5 ml-auto cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"

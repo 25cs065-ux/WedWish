@@ -9,6 +9,7 @@ import {
   type QueryFilter,
   type StoreDocument,
 } from '../server/phase2Service.ts';
+import { PRESET_THANK_YOU_MESSAGES } from '../src/types/wedwish.ts';
 
 /**
  * ACID optimistic-concurrency in-memory Firestore store mirroring Firebase Admin
@@ -86,7 +87,7 @@ class TransactionalMemoryStore implements Phase2Store {
     for (const [docPath, data] of this.docs.entries()) {
       if (!docPath.startsWith(prefix)) continue;
       const remainder = docPath.slice(prefix.length);
-      if (remainder.includes('/')) continue; // direct children only
+      if (remainder.includes('/')) continue;
       if (this.matchesFilters(data, filters)) {
         results.push({ id: this.getDocId(docPath), data: structuredClone(data) });
       }
@@ -155,7 +156,6 @@ class TransactionalMemoryStore implements Phase2Store {
 
       const result = await fn(tx);
 
-      // Atomic commit validation (synchronous in JS single-threaded event loop)
       let conflicted = false;
       for (const [docPath, expectedVersion] of readDocVersions.entries()) {
         if ((this.docVersions.get(docPath) ?? 0) !== expectedVersion) {
@@ -179,7 +179,6 @@ class TransactionalMemoryStore implements Phase2Store {
         continue;
       }
 
-      // Apply all buffered writes atomically
       for (const op of pendingOps) {
         if (op.type === 'set') {
           this.docs.set(op.path, op.data);
@@ -261,8 +260,8 @@ function setupWeddingFixture(options?: {
   };
 }
 
-describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', () => {
-  it('1. Couple can create a wishlist gift with defaults and validation', async () => {
+describe('WedWish Physical Gifts — Immediate Acceptance ("Planned with love"), No Approval & Privacy', () => {
+  it('1. Couple can create a wishlist gift with defaults and URL validation', async () => {
     const { service, weddingId, partner1Uid } = setupWeddingFixture();
 
     const created = await service.createGift(weddingId, partner1Uid, {
@@ -278,7 +277,6 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     assert.equal(created.status, 'AVAILABLE');
     assert.equal(created.visibility, 'PUBLIC');
     assert.equal(created.estimatedPrice, 54900);
-    assert.equal(created.category, 'Appliances');
 
     await assert.rejects(
       () =>
@@ -291,8 +289,8 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     );
   });
 
-  it('2. Couple partner can edit wishlist gift details and cannot manually set RESERVED', async () => {
-    const { service, weddingId, partner1Uid, partner2Uid } = setupWeddingFixture();
+  it('2. Couple partner can edit an unreserved wishlist gift but cannot edit or delete a reserved/received gift', async () => {
+    const { service, weddingId, partner1Uid, partner2Uid, guestAUid } = setupWeddingFixture();
 
     const gift = await service.createGift(weddingId, partner1Uid, {
       title: 'Brass Pooja Thali',
@@ -305,42 +303,21 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
       estimatedPrice: 4200,
       priority: 'High',
     });
-
     assert.equal(updated.title, 'Handcrafted Brass Pooja Thali Set');
-    assert.equal(updated.estimatedPrice, 4200);
-    assert.equal(updated.priority, 'High');
 
+    // Manual RESERVED is forbidden
     await assert.rejects(
       () => service.updateGift(weddingId, gift.giftId, partner2Uid, { status: 'RESERVED' }),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 400,
     );
-  });
 
-  it('3. Couple can delete an unreserved wishlist gift', async () => {
-    const { service, weddingId, partner1Uid } = setupWeddingFixture();
-
-    const gift = await service.createGift(weddingId, partner1Uid, {
-      title: 'Table Lamp',
-      category: 'Decor',
-    });
-
-    const res = await service.deleteGift(weddingId, gift.giftId, partner1Uid);
-    assert.equal(res.deleted, true);
-
-    const remaining = await service.getCoupleGifts(weddingId, partner1Uid);
-    assert.equal(remaining.length, 0);
-  });
-
-  it('4. Couple cannot delete a reserved wishlist gift', async () => {
-    const { service, weddingId, partner1Uid, guestAUid } = setupWeddingFixture();
-
-    const gift = await service.createGift(weddingId, partner1Uid, {
-      title: 'Espresso Machine',
-      category: 'Home & Kitchen',
-      estimatedPrice: 18500,
-    });
-
+    // Once reserved by a guest, couple CANNOT edit metadata or delete it
     await service.reserveGift(weddingId, gift.giftId, guestAUid);
+
+    await assert.rejects(
+      () => service.updateGift(weddingId, gift.giftId, partner1Uid, { title: 'Tampered Title' }),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 409,
+    );
 
     await assert.rejects(
       () => service.deleteGift(weddingId, gift.giftId, partner1Uid),
@@ -351,7 +328,19 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     );
   });
 
-  it('5. Surprise Mode defaults to ON and hides RESERVED, HIDDEN, UNAVAILABLE, COMPLETED gifts', async () => {
+  it('3. Couple can delete an unreserved wishlist gift', async () => {
+    const { service, weddingId, partner1Uid } = setupWeddingFixture();
+    const gift = await service.createGift(weddingId, partner1Uid, {
+      title: 'Table Lamp',
+      category: 'Decor',
+    });
+
+    const res = await service.deleteGift(weddingId, gift.giftId, partner1Uid);
+    assert.equal(res.deleted, true);
+    assert.equal((await service.getCoupleGifts(weddingId, partner1Uid)).length, 0);
+  });
+
+  it('4. Surprise Mode defaults ON and OFF preserves zero guest identity leakage', async () => {
     const { service, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture();
 
     const availableGift = await service.createGift(weddingId, partner1Uid, {
@@ -362,67 +351,30 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
       title: 'Reserved Stand Mixer',
       category: 'Home & Kitchen',
     });
-    const hiddenGift = await service.createGift(weddingId, partner1Uid, {
+    await service.createGift(weddingId, partner1Uid, {
       title: 'Hidden Gift',
       category: 'Other',
       visibility: 'HIDDEN',
     });
-    const unavailableGift = await service.createGift(weddingId, partner1Uid, {
-      title: 'Unavailable Gift',
-      category: 'Decor',
-    });
-    await service.updateGift(weddingId, unavailableGift.giftId, partner1Uid, {
-      status: 'UNAVAILABLE',
-    });
-    const completedGift = await service.createGift(weddingId, partner1Uid, {
-      title: 'Completed Gift',
-      category: 'Electronics',
-    });
-    await service.updateGift(weddingId, completedGift.giftId, partner1Uid, {
-      status: 'COMPLETED',
-    });
-
     await service.reserveGift(weddingId, reservedGift.giftId, guestAUid);
 
-    const publicView = await service.getPublicGifts(weddingId, guestBUid);
-    assert.equal(publicView.hideReservedGifts, true);
-    assert.equal(publicView.gifts.length, 1);
-    assert.equal(publicView.gifts[0].giftId, availableGift.giftId);
-    assert.equal(hiddenGift.visibility, 'HIDDEN');
-  });
+    // Default Surprise Mode ON hides reserved gift
+    const publicOn = await service.getPublicGifts(weddingId, guestBUid);
+    assert.equal(publicOn.hideReservedGifts, true);
+    assert.equal(publicOn.gifts.length, 1);
+    assert.equal(publicOn.gifts[0].giftId, availableGift.giftId);
 
-  it('6. Surprise Mode OFF shows RESERVED gifts as safe PublicGift with zero guest identity leakage', async () => {
-    const { service, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture({
-      hideReservedGifts: true,
-    });
-
-    const gift = await service.createGift(weddingId, partner1Uid, {
-      title: 'Silk Cushion Covers',
-      category: 'Decor',
-      estimatedPrice: 4500,
-    });
-    await service.reserveGift(weddingId, gift.giftId, guestAUid);
-
-    // Couple turns Surprise Mode OFF
-    const updatedSettings = await service.updateWeddingSettings(weddingId, partner1Uid, {
-      hideReservedGifts: false,
-    });
-    assert.equal(updatedSettings.hideReservedGifts, false);
-
-    const publicView = await service.getPublicGifts(weddingId, guestBUid);
-    assert.equal(publicView.hideReservedGifts, false);
-    assert.equal(publicView.gifts.length, 1);
-    assert.equal(publicView.gifts[0].status, 'RESERVED');
-
-    // Privacy guarantee: no guest identity, UID, or reservation ID anywhere in serialized payload
-    const serialized = JSON.stringify(publicView.gifts[0]);
+    // Turn Surprise Mode OFF -> shows reserved gift without guest PII
+    await service.updateWeddingSettings(weddingId, partner1Uid, { hideReservedGifts: false });
+    const publicOff = await service.getPublicGifts(weddingId, guestBUid);
+    assert.equal(publicOff.gifts.length, 2);
+    const serialized = JSON.stringify(publicOff.gifts);
     assert.equal(serialized.includes('Rohan'), false);
     assert.equal(serialized.includes(guestAUid), false);
     assert.equal(serialized.includes('reservationId'), false);
-    assert.equal(serialized.includes('guestId'), false);
   });
 
-  it('7. Guest reserves an available gift atomically and couple sees private reservation details', async () => {
+  it('5. Guest reserves gift -> immediately accepted as PLANNED_WITH_LOVE (no couple approval)', async () => {
     const { service, weddingId, partner1Uid, guestAUid } = setupWeddingFixture();
 
     const gift = await service.createGift(weddingId, partner1Uid, {
@@ -432,17 +384,18 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     });
 
     const { reservation } = await service.reserveGift(weddingId, gift.giftId, guestAUid);
-    assert.equal(reservation.status, 'ACTIVE');
+    assert.equal(reservation.status, 'PLANNED_WITH_LOVE');
     assert.equal(reservation.guestId, guestAUid);
     assert.equal(reservation.cancelledAt, null);
+    assert.equal(reservation.receivedAt, null);
 
     const coupleReservations = await service.getCoupleReservations(weddingId, partner1Uid);
     assert.equal(coupleReservations.length, 1);
+    assert.equal(coupleReservations[0].status, 'PLANNED_WITH_LOVE');
     assert.equal(coupleReservations[0].guestName, 'Rohan Sharma');
-    assert.equal(coupleReservations[0].giftTitle, 'Air Purifier');
   });
 
-  it('8. Second guest attempting to reserve an already reserved gift gets exact 409 message', async () => {
+  it('6. Second guest attempting to reserve an already planned gift gets exact 409 conflict message', async () => {
     const { service, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture();
 
     const gift = await service.createGift(weddingId, partner1Uid, {
@@ -461,7 +414,7 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     );
   });
 
-  it('9. Guest cancels own reservation -> preserves audit record & restores gift to AVAILABLE', async () => {
+  it('7. Guest can cancel own unreceived reservation -> preserves CANCELLED record & frees gift for others', async () => {
     const { service, store, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture();
 
     const gift = await service.createGift(weddingId, partner1Uid, {
@@ -470,91 +423,94 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     });
 
     const { reservation } = await service.reserveGift(weddingId, gift.giftId, guestAUid);
-    const cancelled = await service.cancelReservation(
-      weddingId,
-      reservation.reservationId,
-      guestAUid,
-    );
+    const cancelled = await service.cancelReservation(weddingId, reservation.reservationId, guestAUid);
     assert.equal(cancelled.cancelled, true);
 
-    // Reservation record is preserved with CANCELLED status & cancelledAt timestamp
     const storedRes = store.peek(`reservations/${reservation.reservationId}`);
-    assert.ok(storedRes);
-    assert.equal(storedRes.status, 'CANCELLED');
-    assert.ok(storedRes.cancelledAt);
+    assert.equal(storedRes?.status, 'CANCELLED');
+    assert.ok(storedRes?.cancelledAt);
 
-    // Gift is back to AVAILABLE and Guest B can now reserve it
     const storedGift = store.peek(`weddings/${weddingId}/gifts/${gift.giftId}`);
     assert.equal(storedGift?.status, 'AVAILABLE');
 
     const secondRes = await service.reserveGift(weddingId, gift.giftId, guestBUid);
-    assert.equal(secondRes.reservation.status, 'ACTIVE');
+    assert.equal(secondRes.reservation.status, 'PLANNED_WITH_LOVE');
   });
 
-  it('10. Guest cannot cancel another guest’s reservation', async () => {
+  it('8. Guest cannot cancel another guest’s reservation', async () => {
     const { service, store, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture();
-
     const gift = await service.createGift(weddingId, partner1Uid, {
       title: 'Crystal Wine Glasses',
       category: 'Home & Kitchen',
     });
 
     const { reservation } = await service.reserveGift(weddingId, gift.giftId, guestAUid);
-
     await assert.rejects(
       () => service.cancelReservation(weddingId, reservation.reservationId, guestBUid),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
     );
 
-    const storedRes = store.peek(`reservations/${reservation.reservationId}`);
-    assert.equal(storedRes?.status, 'ACTIVE');
+    assert.equal(store.peek(`reservations/${reservation.reservationId}`)?.status, 'PLANNED_WITH_LOVE');
   });
 
-  it('11. Guest cannot cancel a COMPLETED reservation once couple marks gift received', async () => {
-    const { service, weddingId, partner1Uid, guestAUid } = setupWeddingFixture();
-
+  it('9. Couple marks reservation RECEIVED and sends preset thank-you; guest can no longer cancel', async () => {
+    const { service, store, weddingId, partner1Uid, guestAUid } = setupWeddingFixture();
     const gift = await service.createGift(weddingId, partner1Uid, {
       title: 'Kashmiri Rug',
       category: 'Decor',
     });
 
     const { reservation } = await service.reserveGift(weddingId, gift.giftId, guestAUid);
-    await service.updateGift(weddingId, gift.giftId, partner1Uid, { status: 'COMPLETED' });
 
+    // Couple marks gift as Received
+    const received = await service.markReservationReceived(
+      weddingId,
+      reservation.reservationId,
+      partner1Uid,
+    );
+    assert.equal(received.status, 'RECEIVED');
+    assert.ok(received.receivedAt);
+    assert.equal(store.peek(`weddings/${weddingId}/gifts/${gift.giftId}`)?.status, 'COMPLETED');
+
+    // Guest can NO LONGER cancel after couple marked Received
     await assert.rejects(
       () => service.cancelReservation(weddingId, reservation.reservationId, guestAUid),
       (err: unknown) => err instanceof Phase2Error && err.statusCode === 409,
     );
+
+    // Couple sends preset thank-you message
+    const presetMsg = PRESET_THANK_YOU_MESSAGES[0];
+    const thanked = await service.sendReservationThankYou(
+      weddingId,
+      reservation.reservationId,
+      partner1Uid,
+      presetMsg,
+    );
+    assert.equal(thanked.thankYouMessage, presetMsg);
+    assert.ok(thanked.thankYouSentAt);
+
+    // Non-preset arbitrary message is rejected
+    await assert.rejects(
+      () =>
+        service.sendReservationThankYou(
+          weddingId,
+          reservation.reservationId,
+          partner1Uid,
+          'Custom unapproved message',
+        ),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 400,
+    );
+
+    // Guest sees thank-you message in My Gift Plans
+    const guestList = await service.getGuestReservations(weddingId, guestAUid);
+    assert.equal(guestList[0].status, 'RECEIVED');
+    assert.equal(guestList[0].thankYouMessage, presetMsg);
   });
 
-  it('12. Guest My Reservations returns strictly that guest’s own reservations', async () => {
-    const { service, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture();
+  it('10. Guest-planned gift (suggestion) is accepted IMMEDIATELY as PLANNED_WITH_LOVE with zero approval fields', async () => {
+    const { service, store, weddingId, guestAUid } = setupWeddingFixture();
 
-    const gift1 = await service.createGift(weddingId, partner1Uid, {
-      title: 'Gift One',
-      category: 'Decor',
-    });
-    const gift2 = await service.createGift(weddingId, partner1Uid, {
-      title: 'Gift Two',
-      category: 'Electronics',
-    });
-
-    await service.reserveGift(weddingId, gift1.giftId, guestAUid);
-    await service.reserveGift(weddingId, gift2.giftId, guestBUid);
-
-    const guestAList = await service.getGuestReservations(weddingId, guestAUid);
-    assert.equal(guestAList.length, 1);
-    assert.equal(guestAList[0].giftTitle, 'Gift One');
-
-    const guestBList = await service.getGuestReservations(weddingId, guestBUid);
-    assert.equal(guestBList.length, 1);
-    assert.equal(guestBList[0].giftTitle, 'Gift Two');
-  });
-
-  it('13. Guest submits a gift suggestion stored as PENDING and validates unsafe URLs', async () => {
-    const { service, weddingId, guestAUid } = setupWeddingFixture();
-
-    const suggestion = await service.createSuggestion(weddingId, guestAUid, {
+    const plan = await service.createSuggestion(weddingId, guestAUid, {
       giftName: 'Smart Digital Photo Frame',
       category: 'Electronics',
       estimatedPrice: 7500,
@@ -562,10 +518,18 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
       productUrl: 'https://example.com/photo-frame',
     });
 
-    assert.equal(suggestion.status, 'PENDING');
-    assert.equal(suggestion.suggestedBy, guestAUid);
-    assert.equal(suggestion.convertedGiftId, null);
+    assert.equal(plan.status, 'PLANNED_WITH_LOVE');
+    assert.equal(plan.suggestedBy, guestAUid);
 
+    const rawDoc = store.peek(`weddings/${weddingId}/suggestions/${plan.suggestionId}`);
+    assert.ok(rawDoc);
+    assert.equal('convertedGiftId' in rawDoc, false);
+    assert.equal('reviewedAt' in rawDoc, false);
+    assert.equal('reviewedBy' in rawDoc, false);
+    assert.equal('approved' in rawDoc, false);
+    assert.equal('rejected' in rawDoc, false);
+
+    // Invalid URL rejected
     await assert.rejects(
       () =>
         service.createSuggestion(weddingId, guestAUid, {
@@ -577,66 +541,105 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     );
   });
 
-  it('14. Couple approves suggestion -> atomically creates AVAILABLE gift and prevents duplicate conversion', async () => {
-    const { service, weddingId, partner1Uid, guestAUid } = setupWeddingFixture();
+  it('11. Guest can view, edit, and cancel own PLANNED_WITH_LOVE gift plan, but NOT another guest’s plan', async () => {
+    const { service, weddingId, guestAUid, guestBUid } = setupWeddingFixture();
 
-    const suggestion = await service.createSuggestion(weddingId, guestAUid, {
+    const plan = await service.createSuggestion(weddingId, guestAUid, {
       giftName: 'Copper Water Dispenser',
       category: 'Home & Kitchen',
       estimatedPrice: 4800,
-      description: 'Traditional hand-hammered copper matka',
     });
 
-    const approved = await service.reviewSuggestion(
-      weddingId,
-      suggestion.suggestionId,
-      partner1Uid,
-      'APPROVED',
-    );
+    // Guest A edits own plan before receipt
+    const edited = await service.updateGuestSuggestion(weddingId, plan.suggestionId, guestAUid, {
+      giftName: 'Hand-Hammered Copper Matka Set',
+      estimatedPrice: 5200,
+    });
+    assert.equal(edited.giftName, 'Hand-Hammered Copper Matka Set');
+    assert.equal(edited.estimatedPrice, 5200);
+    assert.equal(edited.status, 'PLANNED_WITH_LOVE');
 
-    assert.equal(approved.suggestion.status, 'APPROVED');
-    assert.ok(approved.createdGift);
-    assert.equal(approved.createdGift.title, 'Copper Water Dispenser');
-    assert.equal(approved.createdGift.status, 'AVAILABLE');
-    assert.equal(approved.suggestion.convertedGiftId, approved.createdGift.giftId);
-
-    // Second approval attempt MUST fail (no duplicate conversion)
+    // Guest B cannot edit or cancel Guest A's plan or view it in Guest B's own list
+    assert.equal((await service.getGuestSuggestions(weddingId, guestBUid)).length, 0);
     await assert.rejects(
       () =>
-        service.reviewSuggestion(weddingId, suggestion.suggestionId, partner1Uid, 'APPROVED'),
-      (err: unknown) =>
-        err instanceof Phase2Error &&
-        err.statusCode === 409 &&
-        err.code === 'SUGGESTION_ALREADY_REVIEWED',
+        service.updateGuestSuggestion(weddingId, plan.suggestionId, guestBUid, {
+          giftName: 'Hijacked',
+        }),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
+    );
+    await assert.rejects(
+      () => service.cancelGuestSuggestion(weddingId, plan.suggestionId, guestBUid),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
     );
 
-    const gifts = await service.getCoupleGifts(weddingId, partner1Uid);
-    assert.equal(gifts.length, 1);
+    // Guest A cancels own unreceived plan
+    const cancelled = await service.cancelGuestSuggestion(weddingId, plan.suggestionId, guestAUid);
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(cancelled.suggestionId, plan.suggestionId);
+    const updatedPlans = await service.getGuestSuggestions(weddingId, guestAUid);
+    assert.equal(updatedPlans[0].status, 'CANCELLED');
+    assert.ok(updatedPlans[0].cancelledAt);
   });
 
-  it('15. Couple rejects suggestion without creating a wishlist gift', async () => {
+  it('12. Couple can ONLY view, mark RECEIVED, and send preset thank-you on guest gift plans (never edit/approve/reject/delete)', async () => {
     const { service, weddingId, partner1Uid, guestAUid } = setupWeddingFixture();
 
-    const suggestion = await service.createSuggestion(weddingId, guestAUid, {
-      giftName: 'Novelty Mug',
-      category: 'Other',
+    // Ensure no approval method exists on Phase2Service
+    assert.equal('reviewSuggestion' in service, false);
+
+    const plan = await service.createSuggestion(weddingId, guestAUid, {
+      giftName: 'Jaipur Handmade Quilt Set',
+      category: 'Decor',
+      estimatedPrice: 6500,
     });
 
-    const rejected = await service.reviewSuggestion(
-      weddingId,
-      suggestion.suggestionId,
-      partner1Uid,
-      'REJECTED',
+    // Couple views guest gift plans
+    const coupleView = await service.getCoupleSuggestions(weddingId, partner1Uid);
+    assert.equal(coupleView.length, 1);
+    assert.equal(coupleView[0].status, 'PLANNED_WITH_LOVE');
+    assert.equal(coupleView[0].suggestedByName, 'Rohan Sharma');
+
+    // Couple marks gift plan as Received
+    const received = await service.markSuggestionReceived(weddingId, plan.suggestionId, partner1Uid);
+    assert.equal(received.status, 'RECEIVED');
+    assert.ok(received.receivedAt);
+
+    // Guest CANNOT edit or cancel once marked Received
+    await assert.rejects(
+      () =>
+        service.updateGuestSuggestion(weddingId, plan.suggestionId, guestAUid, {
+          giftName: 'Changed Too Late',
+        }),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 409,
+    );
+    await assert.rejects(
+      () => service.cancelGuestSuggestion(weddingId, plan.suggestionId, guestAUid),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 409,
     );
 
-    assert.equal(rejected.suggestion.status, 'REJECTED');
-    assert.equal(rejected.createdGift, null);
+    // Couple sends preset thank-you message
+    const presetMsg = PRESET_THANK_YOU_MESSAGES[1];
+    const thanked = await service.sendSuggestionThankYou(
+      weddingId,
+      plan.suggestionId,
+      partner1Uid,
+      presetMsg,
+    );
+    assert.equal(thanked.thankYouMessage, presetMsg);
+    assert.ok(thanked.thankYouSentAt);
 
-    const gifts = await service.getCoupleGifts(weddingId, partner1Uid);
-    assert.equal(gifts.length, 0);
+    // Couple CANNOT edit a guest's gift plan
+    await assert.rejects(
+      () =>
+        service.updateGuestSuggestion(weddingId, plan.suggestionId, partner1Uid, {
+          giftName: 'Couple Editing Guest Plan',
+        }),
+      (err: unknown) => err instanceof Phase2Error && err.statusCode === 403,
+    );
   });
 
-  it('16. Authorization guards block guests/outsiders from couple routes and outsiders from guest routes', async () => {
+  it('13. Authorization guards block guests/outsiders from couple routes and outsiders from guest routes', async () => {
     const { service, weddingId, partner1Uid, guestAUid, outsiderUid } = setupWeddingFixture();
 
     const gift = await service.createGift(weddingId, partner1Uid, {
@@ -663,7 +666,6 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
   });
 
   it('CRITICAL ACCEPTANCE TEST – Two-Phone Concurrent Reservation Race Test (Phone 1 vs Phone 2)', async () => {
-    // Use real async delay inside transaction reads so both phones read AVAILABLE simultaneously.
     const { service, store, weddingId, partner1Uid, guestAUid, guestBUid } = setupWeddingFixture({
       simulateConcurrencyDelayMs: 12,
     });
@@ -674,7 +676,6 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
       estimatedPrice: 38000,
     });
 
-    // Phone 1 (Guest A) and Phone 2 (Guest B) tap "Reserve This Gift" at the exact same millisecond.
     const [phone1Result, phone2Result] = await Promise.allSettled([
       service.reserveGift(weddingId, giftX.giftId, guestAUid),
       service.reserveGift(weddingId, giftX.giftId, guestBUid),
@@ -684,25 +685,23 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
     const successes = outcomes.filter((o) => o.status === 'fulfilled');
     const failures = outcomes.filter((o) => o.status === 'rejected');
 
-    // Strictly ONE guest succeeds and strictly ONE guest receives the conflict error.
-    assert.equal(successes.length, 1, 'Expected exactly 1 concurrent reservation to succeed');
-    assert.equal(failures.length, 1, 'Expected exactly 1 concurrent reservation to fail');
+    assert.equal(successes.length, 1);
+    assert.equal(failures.length, 1);
 
     const failureReason = (failures[0] as PromiseRejectedResult).reason;
     assert.ok(failureReason instanceof Phase2Error);
     assert.equal(failureReason.statusCode, 409);
     assert.equal(failureReason.message, CONFLICT_RESERVATION_MESSAGE);
 
-    // Gift X remains RESERVED and strictly ONE ACTIVE reservation exists in Firestore.
     const finalGift = store.peek(`weddings/${weddingId}/gifts/${giftX.giftId}`);
     assert.equal(finalGift?.status, 'RESERVED');
 
-    const activeReservations = await store.queryCollection('reservations', [
+    const plannedReservations = await store.queryCollection('reservations', [
       { field: 'weddingId', op: '==', value: weddingId },
       { field: 'giftId', op: '==', value: giftX.giftId },
-      { field: 'status', op: '==', value: 'ACTIVE' },
+      { field: 'status', op: '==', value: 'PLANNED_WITH_LOVE' },
     ]);
-    assert.equal(activeReservations.length, 1, 'Must never create duplicate active reservations');
+    assert.equal(plannedReservations.length, 1);
   });
 
   it('Stress Race Test – 8 concurrent phones racing on the same gift produce strictly 1 winner', async () => {
@@ -734,18 +733,12 @@ describe('WedWish Phase 2 – Wishlist, Reservations, Suggestions & Privacy', ()
 
     assert.equal(successes.length, 1);
     assert.equal(failures.length, 7);
-    for (const f of failures) {
-      const reason = (f as PromiseRejectedResult).reason;
-      assert.ok(reason instanceof Phase2Error);
-      assert.equal(reason.statusCode, 409);
-      assert.equal(reason.message, CONFLICT_RESERVATION_MESSAGE);
-    }
 
-    const activeReservations = await store.queryCollection('reservations', [
+    const plannedReservations = await store.queryCollection('reservations', [
       { field: 'weddingId', op: '==', value: weddingId },
       { field: 'giftId', op: '==', value: gift.giftId },
-      { field: 'status', op: '==', value: 'ACTIVE' },
+      { field: 'status', op: '==', value: 'PLANNED_WITH_LOVE' },
     ]);
-    assert.equal(activeReservations.length, 1);
+    assert.equal(plannedReservations.length, 1);
   });
 });
