@@ -209,33 +209,53 @@ If upgrading an existing WedWish Firestore database from earlier phases, run the
 
 ---
 
-## Local Setup, Testing & Deployment
+## Local Setup, Testing & Render Deployment
 
+> **Note (Render Free Tier):** First load may take up to a minute if the free web service has spun down after 15 minutes of inactivity.
+> **Demo Wedding ID:** `WW-DEMO-2027`
+
+### Local Development
 1. **Install dependencies**:
    ```bash
    npm install
    ```
-2. **Environment variables**: Copy `.env.example` to `.env` and configure `APP_URL`, `VITE_FIREBASE_*`, server-only `GEMINI_API_KEY`, optional `SHAGUN_MAX_AMOUNT_INR`, and optional `FIREBASE_SERVICE_ACCOUNT_ID`.
-3. **Firebase Admin SDK IAM Roles (for backend Firestore + Demo Custom Tokens)**:
-   - Grant the runtime service account least-privilege roles on your Firebase/GCP project:
-     - `roles/datastore.user` (for Admin SDK Firestore reads/writes & idempotent startup auto-seeding of `WW-DEMO-2027`)
-     - `roles/iam.serviceAccountTokenCreator` (for `getAuth().createCustomToken(...)` used by the demo couple dashboard and Neha Kulkarni sample guest entry)
-   - Never commit or embed service account JSON keys in the repository; the backend uses Application Default Credentials (ADC).
-4. **Deploy Firestore Security Rules**:
+2. **Environment variables**: Copy `.env.example` to `.env` and configure `APP_URL`, `VITE_FIREBASE_*`, `FIREBASE_SERVICE_ACCOUNT` (single-line JSON string from Firebase Console → Project settings → Service accounts), server-only `GEMINI_API_KEY`, and optional `SHAGUN_MAX_AMOUNT_INR`.
+3. **Deploy Firestore Security Rules**:
    ```bash
    firebase deploy --only firestore:rules
    ```
-5. **Run automated test suites** (Phases 2–6 + Demo Wedding):
+4. **Run automated test suites** (Phases 2–6 + Demo Wedding):
    ```bash
    npm test
    ```
-6. **Lint TypeScript & Firestore Security Rules**:
+5. **Lint TypeScript & Firestore Security Rules**:
    ```bash
    npm run lint
    npm run lint:rules
    ```
-7. **Build & Run**:
+6. **Build & Run locally**:
    ```bash
    npm run dev
    npm run build && NODE_ENV=production npm start
    ```
+
+### Deploying to Render (Free Web Service)
+1. Push your repository to GitHub (confirm the repo is public and contains no `.env` or service account keys).
+2. In Render, click **New → Web Service** and connect the `WedWish` GitHub repository.
+3. Configure the service:
+   - **Build Command**: `npm install && npm run build`
+   - **Start Command**: `npm start`
+4. Add environment variables in Render's **Environment** tab:
+   - `NODE_ENV=production`
+   - `GEMINI_API_KEY`
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_AUTH_DOMAIN`
+   - `VITE_FIREBASE_PROJECT_ID`
+   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
+   - `VITE_FIREBASE_APP_ID`
+   - `VITE_FIREBASE_FIRESTORE_DATABASE_ID` (use `(default)` or your Firestore database ID)
+   - `FIREBASE_SERVICE_ACCOUNT` (paste the full service account JSON key from Firebase Console → Project settings → Service accounts)
+   - Optionally `APP_URL` / `VITE_PUBLIC_APP_URL` set to your `https://<your-service>.onrender.com` URL once created.
+5. Deploy and wait for the build to finish.
+6. In **Firebase Console → Authentication → Settings → Authorized domains**, add your `<your-service>.onrender.com` domain so Google Sign-In works.
+7. Test on a phone in a private tab using Wedding ID `WW-DEMO-2027` (guest actions and couple demo).

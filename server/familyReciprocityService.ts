@@ -375,12 +375,7 @@ export function createGeminiReciprocityProvider(options?: {
         throw classifyGeminiError(new Error('GEMINI_API_KEY is not configured'), primaryModel);
       }
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: { 'User-Agent': 'aistudio-build' },
-        },
-      });
+      const ai = new GoogleGenAI({ apiKey });
 
       const userPrompt = [
         'Generate an optional, culturally respectful Shagun reference range and brief explanation strictly from the verified historical data below.',

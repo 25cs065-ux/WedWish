@@ -134,12 +134,7 @@ export function createGeminiGroupGiftProvider(options?: {
         throw classifyGeminiError(new Error('GEMINI_API_KEY is not configured'), primaryModel);
       }
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: { 'User-Agent': 'aistudio-build' },
-        },
-      });
+      const ai = new GoogleGenAI({ apiKey });
 
       const prompt = [
         '<GROUP_CONTEXT>',

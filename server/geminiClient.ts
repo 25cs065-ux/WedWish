@@ -334,14 +334,7 @@ export function createGeminiConflictProvider(options?: {
         );
       }
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
+      const ai = new GoogleGenAI({ apiKey });
 
       const contents = buildUserPrompt(payload);
       let lastError: GeminiUnavailableError | null = null;

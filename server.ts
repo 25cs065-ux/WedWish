@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createPhase2Router } from './server/phase2Routes.ts';
@@ -32,40 +31,70 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-// Load projectId and firestoreDatabaseId for Firebase Admin SDK.
-interface AppletFirebaseConfig {
-  projectId?: string;
-  firestoreDatabaseId?: string;
+interface RawServiceAccountJson extends ServiceAccount {
+  project_id?: string;
+  private_key?: string;
+  client_email?: string;
 }
 
-function loadFirebaseAdminConfig(): {
+function parseServiceAccountFromEnv(raw?: string): RawServiceAccountJson | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (!cleaned) return null;
+  if (
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('"') && cleaned.endsWith('"'))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  try {
+    const parsed = JSON.parse(cleaned) as RawServiceAccountJson;
+    if (!parsed || typeof parsed !== 'object') {
+      console.warn('[WedWish Admin] FIREBASE_SERVICE_ACCOUNT is not a JSON object.');
+      return null;
+    }
+    if (typeof parsed.private_key === 'string') {
+      parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+    }
+    const hasPrivateKey =
+      typeof parsed.private_key === 'string' && parsed.private_key.includes('PRIVATE KEY');
+    const hasClientEmail =
+      typeof parsed.client_email === 'string' && parsed.client_email.includes('@');
+    if (!hasPrivateKey || !hasClientEmail) {
+      console.warn(
+        '[WedWish Admin] FIREBASE_SERVICE_ACCOUNT is missing private_key or client_email.',
+      );
+      return null;
+    }
+    return parsed;
+  } catch (err) {
+    console.warn(
+      '[WedWish Admin] Failed to parse FIREBASE_SERVICE_ACCOUNT JSON:',
+      err instanceof Error ? err.message : String(err),
+    );
+    return null;
+  }
+}
+
+function loadFirebaseAdminConfig(serviceAccount: RawServiceAccountJson | null): {
   projectId: string | null;
   firestoreDatabaseId: string | null;
 } {
-  const envProjectId = process.env.VITE_FIREBASE_PROJECT_ID?.trim();
-  if (envProjectId) {
-    const envDbId = process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() || null;
-    return {
-      projectId: envProjectId,
-      firestoreDatabaseId: envDbId && envDbId !== '(default)' ? envDbId : null,
-    };
-  }
-  const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
-  if (fs.existsSync(configPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as AppletFirebaseConfig;
-      if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-        const dbId = parsed.firestoreDatabaseId?.trim() || null;
-        return {
-          projectId: parsed.projectId,
-          firestoreDatabaseId: dbId && dbId !== '(default)' ? dbId : null,
-        };
-      }
-    } catch {
-      return { projectId: null, firestoreDatabaseId: null };
-    }
-  }
-  return { projectId: null, firestoreDatabaseId: null };
+  const envProjectId =
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    serviceAccount?.project_id?.trim() ||
+    null;
+
+  const envDbId =
+    process.env.FIREBASE_FIRESTORE_DATABASE_ID?.trim() ||
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID?.trim() ||
+    null;
+
+  return {
+    projectId: envProjectId,
+    firestoreDatabaseId: envDbId && envDbId !== '(default)' ? envDbId : null,
+  };
 }
 
 function sanitizeServiceAccountEmail(raw?: string): string | undefined {
@@ -81,14 +110,21 @@ function sanitizeServiceAccountEmail(raw?: string): string | undefined {
   return cleaned;
 }
 
-const { projectId: firebaseProjectId, firestoreDatabaseId } = loadFirebaseAdminConfig();
-const configuredServiceAccountId = sanitizeServiceAccountEmail(process.env.FIREBASE_SERVICE_ACCOUNT_ID);
+const serviceAccount = parseServiceAccountFromEnv(process.env.FIREBASE_SERVICE_ACCOUNT);
+const { projectId: firebaseProjectId, firestoreDatabaseId } =
+  loadFirebaseAdminConfig(serviceAccount);
+const configuredServiceAccountId = sanitizeServiceAccountEmail(
+  process.env.FIREBASE_SERVICE_ACCOUNT_ID,
+);
 const adminApp = firebaseProjectId
   ? getApps().length > 0
     ? getApp()
     : initializeApp({
+        ...(serviceAccount ? { credential: cert(serviceAccount) } : {}),
         projectId: firebaseProjectId,
-        ...(configuredServiceAccountId ? { serviceAccountId: configuredServiceAccountId } : {}),
+        ...(!serviceAccount && configuredServiceAccountId
+          ? { serviceAccountId: configuredServiceAccountId }
+          : {}),
       })
   : null;
 const adminDb = adminApp
@@ -311,7 +347,7 @@ function generateInvitationCode(partner1Name: string, partner2Name: string): str
 }
 
 function resolvePublicAppUrl(req: Request): string {
-  const envUrl = process.env.APP_URL?.trim();
+  const envUrl = process.env.APP_URL?.trim() || process.env.VITE_PUBLIC_APP_URL?.trim();
   if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
     return envUrl.replace(/\/+$/, '');
   }

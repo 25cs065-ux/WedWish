@@ -1,7 +1,6 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
-import appletConfig from '../../firebase-applet-config.json';
 
 interface FirebaseRuntimeConfig {
   apiKey: string;
@@ -10,12 +9,12 @@ interface FirebaseRuntimeConfig {
   messagingSenderId: string;
   appId: string;
   firestoreDatabaseId?: string;
-  configSource: 'env' | 'applet-config';
+  configSource: 'env' | 'unconfigured';
 }
 
 function buildFirebaseConfig(): FirebaseRuntimeConfig {
-  const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
-  const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
+  const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '';
+  const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || '';
 
   if (envApiKey && envProjectId) {
     return {
@@ -30,13 +29,13 @@ function buildFirebaseConfig(): FirebaseRuntimeConfig {
   }
 
   return {
-    apiKey: appletConfig.apiKey,
-    authDomain: appletConfig.authDomain,
-    projectId: appletConfig.projectId,
-    messagingSenderId: appletConfig.messagingSenderId,
-    appId: appletConfig.appId,
-    firestoreDatabaseId: appletConfig.firestoreDatabaseId,
-    configSource: 'applet-config',
+    apiKey: '',
+    authDomain: '',
+    projectId: '',
+    messagingSenderId: '',
+    appId: '',
+    firestoreDatabaseId: '(default)',
+    configSource: 'unconfigured',
   };
 }
 
